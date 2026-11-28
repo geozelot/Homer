@@ -52,8 +52,14 @@ class PositionSyncer(
         observeBackgrounding { if (snapshot() != null) flush(force = true) }
     }
 
-    /** Reconciles with the manifest (pull + merge + push). Suspends until done. */
-    suspend fun pull() = syncManifest(false)
+    /**
+     * Reconciles with the manifest (pull + merge + push). Suspends until done.
+     *
+     * [force] skips the quiet-period throttle. Set it where a position from another device is about
+     * to matter — Homer coming back to the foreground, a paused book about to resume — because the
+     * throttle's "looked a minute ago" is exactly the window in which the other device moved on.
+     */
+    suspend fun pull(force: Boolean = false) = syncManifest(force)
 
     /** Persists the current position to Room, awaiting the write (for use before a swap). */
     suspend fun persist() = saveNow()

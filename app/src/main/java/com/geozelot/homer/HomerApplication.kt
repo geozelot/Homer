@@ -2,7 +2,10 @@ package com.geozelot.homer
 
 import android.app.Application
 import android.content.Context
+import androidx.annotation.OptIn
 import androidx.hilt.work.HiltWorkerFactory
+import androidx.media3.common.util.Log as Media3Log
+import androidx.media3.common.util.UnstableApi
 import androidx.work.Configuration
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -39,8 +42,14 @@ class HomerApplication : Application(), ImageLoaderFactory, Configuration.Provid
         super.attachBaseContext(AppLanguage.wrap(base))
     }
 
+    @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        // Media3 writes a full stack trace with every playback error it logs, its own players' and
+        // the throwaway ones the length pass reads files with alike. A server failing every request
+        // turned each failed read into eighteen identical lines, and the diagnostics screen's window
+        // held nothing else. The message stays — "Response code: 500" — and that is what matters.
+        Media3Log.setLogStackTraces(false)
         // Enqueued unconditionally: the worker reads the opt-in preference itself and returns
         // immediately when it is off, so there is no schedule to keep in step with the setting.
         UpdateCheckWorker.schedule(this)

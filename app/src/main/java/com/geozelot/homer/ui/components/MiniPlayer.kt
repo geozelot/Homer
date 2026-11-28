@@ -133,7 +133,7 @@ fun MiniPlayer(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val errorText = stringResource(R.string.player_error_tap_retry)
+                val errorText = playbackFaultText(state.fault)
                 val chapterText =
                     if (state.chapterCount > 0) stringResource(R.string.chapter_numbered, state.chapterIndex + 1) else null
                 val leftText = bookLeftMs?.let { stringResource(R.string.time_left, formatCompactDuration(it)) }

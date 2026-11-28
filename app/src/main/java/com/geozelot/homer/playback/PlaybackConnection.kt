@@ -3,6 +3,7 @@ package com.geozelot.homer.playback
 import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
@@ -49,6 +50,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -78,9 +80,12 @@ data class PlaybackUiState(
     val coverModel: Any? = null,
     /** Embedded artwork parsed from the current file — fallback before a cover is cached. */
     val artworkData: ArtworkBytes? = null,
-    /** A playback error is stalling the stream (usually a lost connection); offer a retry. */
-    val hasError: Boolean = false,
-)
+    /** Why playback stopped on an error, when it has; the UI says so and offers a retry. */
+    val fault: PlaybackFault? = null,
+) {
+    /** A playback error is stalling the stream; offer a retry. */
+    val hasError: Boolean get() = fault != null
+}
 
 /**
  * Embedded artwork bytes with **content-based** equality. A bare `ByteArray` in [PlaybackUiState]
@@ -198,7 +203,7 @@ class PlaybackConnection @Inject constructor(
 
     /** Set when the player reports an error; surfaced in [state] so the UI can offer a retry. */
     @Volatile
-    private var playbackError = false
+    private var playbackFault: PlaybackFault? = null
 
     /** A play tap that arrived while a book switch was still loading; honoured once the queue is ready. */
     @Volatile
@@ -261,6 +266,37 @@ class PlaybackConnection @Inject constructor(
     )
     private val downloadReloadWatcher = DownloadReloadWatcher(scope, downloadDao)
 
+    /** When the user last paused, on the elapsed-realtime clock; 0 until they have. */
+    private var pausedAtMs = 0L
+
+    /** A resume waiting on a pull from the other devices; a second tap meanwhile is ignored. */
+    private var resumeJob: Job? = null
+
+    /** Books a sync moved to a newer position from another device, not yet applied to the player. */
+    private val movedElsewhere = mutableSetOf<String>()
+
+    init {
+        // Coming back to Homer is when another device's position is most likely waiting. Nothing
+        // pulled it: the open-time sync is once per process, and a book already loaded never asked.
+        scope.launch {
+            ProcessLifecycleOwner.get().lifecycle.addObserver(
+                object : DefaultLifecycleObserver {
+                    override fun onStart(owner: LifecycleOwner) {
+                        scope.launch { pullAndApply("foreground") }
+                    }
+                },
+            )
+        }
+        // Whatever pulled it — the app opening, the delivery worker, a sync after an edit — a newer
+        // position for the book loaded here moves the player, so its stale one cannot win later.
+        scope.launch {
+            homerSync.pulledPositions.collect { books ->
+                movedElsewhere += books
+                applyPositionFromElsewhere("pulled")
+            }
+        }
+    }
+
     /** " buffered=12s" — how much audio is in hand, the number that matters during a stall. */
     private fun bufferSuffix(): String {
         val c = controller ?: return ""
@@ -292,7 +328,7 @@ class PlaybackConnection @Inject constructor(
             // events so they don't clobber the optimistic new-book state.
             if (loading) return
             // Playback made progress again ⇒ clear any stale error banner.
-            if (player.isPlaying) playbackError = false
+            if (player.isPlaying) playbackFault = null
             // Only react to events that change what the UI shows. onEvents also fires for loading
             // and timeline churn several times a second, and each pushState() re-derives whole-book
             // progress and re-emits to flows that fan out across the library — this was the app's
@@ -314,15 +350,24 @@ class PlaybackConnection @Inject constructor(
             val paused = events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) && !player.playWhenReady
             val ended = events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && player.playbackState == Player.STATE_ENDED
             if (paused || ended) {
+                pausedAtMs = SystemClock.elapsedRealtime()
                 positionSyncer.flush(force = true)
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            // Usually a dropped connection mid-stream. Surface it so the UI can offer Retry
-            // instead of silently freezing on the last frame.
-            Log.w(TAG, "playback error: ${error.errorCodeName}", error)
-            playbackError = true
+            // Surface it so the UI can offer Retry instead of silently freezing on the last frame —
+            // and say which error it is: a server error is not a lost connection.
+            val fault = PlaybackFault.of(error)
+            // A network or server error is one line; its stack trace says nothing the code does not,
+            // and a server failing every request filled the whole diagnostics log with them. The
+            // rest — a file the decoder cannot read — keeps its trace, because there it matters.
+            if (fault == PlaybackFault.Other) {
+                Log.w(TAG, "playback error: ${error.errorCodeName}", error)
+            } else {
+                Log.w(TAG, "playback error: ${error.errorCodeName} ($fault): ${error.cause?.message ?: error.message}")
+            }
+            playbackFault = fault
             pushState()
         }
 
@@ -396,8 +441,45 @@ class PlaybackConnection @Inject constructor(
                     isOffline = { currentOffline },
                     onSourceFlip = { reloadCurrentBook(bookId) },
                 )
+                // A restored session holds the position it was left at; the other devices may have
+                // moved on since.
+                scope.launch { pullAndApply("restore") }
             }
         }
+    }
+
+    /**
+     * Pulls the other devices' positions and moves the loaded book to a newer one, if it is paused.
+     *
+     * Bounded, because it can stand between the user and Play: a server that does not answer costs
+     * [timeoutMs] at most, and then playback goes ahead from where it was.
+     */
+    private suspend fun pullAndApply(reason: String, timeoutMs: Long = RESUME_SYNC_TIMEOUT_MS) {
+        withTimeoutOrNull(timeoutMs) { positionSyncer.pull(force = true) }
+        applyPositionFromElsewhere(reason)
+    }
+
+    /**
+     * Moves the loaded book to the position another device saved, when a sync brought one.
+     *
+     * Only while paused. Under an active listen the user's own position is the newer one and its
+     * next save will say so — the other device's is then old news, and is dropped. Never mid-switch.
+     */
+    private suspend fun applyPositionFromElsewhere(reason: String) {
+        val bookId = currentBookId ?: return
+        if (bookId !in movedElsewhere) return
+        val c = controller ?: return
+        if (loading || c.mediaItemCount == 0) return
+        movedElsewhere.remove(bookId)
+        if (c.playWhenReady) return
+        val stored = playbackStateDao.findByBookId(bookId) ?: return
+        // The book may have changed while the read was suspended.
+        if (currentBookId != bookId || c.playWhenReady) return
+        val index = (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == stored.currentMediaId } ?: return
+        if (index == c.currentMediaItemIndex && abs(c.currentPosition - stored.positionMs) < APPLY_TOLERANCE_MS) return
+        Log.i(TAG, "$reason: moving '$bookId' to where another device left it")
+        c.seekTo(index, stored.positionMs)
+        pushState()
     }
 
     /** Loads a book and resumes from its saved position (or the start if none). */
@@ -416,7 +498,7 @@ class PlaybackConnection @Inject constructor(
                 // Reopening the already-loaded book: just refresh cross-device positions/bookmarks
                 // (so they reflect other devices) and leave its queue + play state untouched.
                 if (currentBookId == bookId && c.mediaItemCount > 0) {
-                    withTimeoutOrNull(RESUME_SYNC_TIMEOUT_MS) { positionSyncer.pull() }
+                    pullAndApply("reopen")
                     return@withLock
                 }
 
@@ -432,7 +514,7 @@ class PlaybackConnection @Inject constructor(
                 // try/finally guarantees it clears even if a DAO read in between throws.
                 loading = true
                 try {
-                    playbackError = false    // a fresh book starts without the previous one's error
+                    playbackFault = null    // a fresh book starts without the previous one's error
                     c.stop()                 // halt outgoing audio; leaves the player IDLE so the new
                     c.playWhenReady = false  // queue won't auto-buffer or auto-play
                     currentBookId = bookId
@@ -547,6 +629,10 @@ class PlaybackConnection @Inject constructor(
             switchMutex.withLock {
                 cancelFade()
                 sleepTimer.cancel()
+                // Saved while the book is still loaded. The pause below asks for a save too, but that
+                // one runs after the queue is cleared and the book forgotten, finds nothing loaded,
+                // and saves nothing — so stopping lost everything since the last periodic save.
+                if (currentBookId != null) positionSyncer.persist()
                 controller?.let { c ->
                     c.pause()
                     c.clearMediaItems()
@@ -578,6 +664,16 @@ class PlaybackConnection @Inject constructor(
         // book's leftover queue. [playBook] runs the deferred play once the queue is B's.
         if (loading) {
             pendingPlay = true
+            return
+        }
+        if (resumeJob?.isActive == true) return
+        // Back after a while: ask the other devices first, so a book continued elsewhere resumes
+        // there instead of here — and its old position here never gets saved over the newer one.
+        if (pausedAtMs != 0L && SystemClock.elapsedRealtime() - pausedAtMs >= RESUME_PULL_AFTER_MS) {
+            resumeJob = scope.launch {
+                pullAndApply("resume", RESUME_PULL_TIMEOUT_MS)
+                startPlayback()
+            }
             return
         }
         startPlayback()
@@ -629,7 +725,7 @@ class PlaybackConnection @Inject constructor(
     /** Re-prepares the current media after a playback error (e.g. a connection was restored). */
     fun retry() {
         val c = controller ?: return
-        playbackError = false
+        playbackFault = null
         c.prepare()
         c.play()
         pushState()
@@ -1168,7 +1264,7 @@ class PlaybackConnection @Inject constructor(
             sleepEndOfChapter = sleepTimer.endOfChapter,
             coverModel = currentCoverModel,
             artworkData = if (currentCoverModel == null) metadata.artworkData?.let(::ArtworkBytes) else null,
-            hasError = playbackError,
+            fault = playbackFault,
         )
     }
 
@@ -1192,6 +1288,15 @@ class PlaybackConnection @Inject constructor(
             else -> "reason$reason"
         }
         const val RESUME_SYNC_TIMEOUT_MS = 5_000L
+
+        /** A pause longer than this is worth a pull before resuming. */
+        const val RESUME_PULL_AFTER_MS = 60_000L
+
+        /** The longest Play waits on that pull: the user pressed it, and the sound is owed. */
+        const val RESUME_PULL_TIMEOUT_MS = 3_000L
+
+        /** A position this close to the player's own is the same position. */
+        const val APPLY_TOLERANCE_MS = 2_000L
         const val CONTROLLER_CONNECT_TIMEOUT_MS = 10_000L
 
         /** Scrubber cadence while playing — the UI only shows whole seconds. */

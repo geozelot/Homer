@@ -171,4 +171,7 @@ private val HOMER_TAGS = listOf(
 private val NOISY_TAGS = listOf(
     "Codec2Client", "CCodec", "CCodecConfig", "CCodecBufferChannel",
     "LoudnessCodecController", "MediaCodec", "MessageQueue", ".geozelot.homer",
+    // WorkManager's job service on Android 16 warns "onNetworkChanged() not implemented" on every
+    // network change, several a minute on a moving phone; it is WorkManager's to fix and says nothing.
+    "JobService",
 )

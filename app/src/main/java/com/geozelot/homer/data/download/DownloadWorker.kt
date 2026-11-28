@@ -159,7 +159,13 @@ class DownloadWorker @AssistedInject constructor(
             // getting precisely what they asked for; logging it as a failure and asking for a retry
             // made a deliberate cancel look like a storage fault.
             if (isStopped) return Result.failure()
-            Log.w(TAG, "download failed for $bookId (attempt ${runAttemptCount + 1})", e)
+            // An I/O failure — a server error, a dropped connection — is one line with its message
+            // ("HTTP 500 for …"); its stack trace is the same every time and only crowded the log.
+            if (e is IOException) {
+                Log.w(TAG, "download failed for $bookId (attempt ${runAttemptCount + 1}): ${e.message}")
+            } else {
+                Log.w(TAG, "download failed for $bookId (attempt ${runAttemptCount + 1})", e)
+            }
             if (runAttemptCount + 1 < MAX_ATTEMPTS) return Result.retry()
             // KEEP whatever already landed. This used to delete the whole book on final failure,
             // so losing the connection near the end of a long download threw away hundreds of MB

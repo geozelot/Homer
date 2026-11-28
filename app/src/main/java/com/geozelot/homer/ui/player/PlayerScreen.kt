@@ -1,5 +1,6 @@
 package com.geozelot.homer.ui.player
 
+import com.geozelot.homer.ui.components.playbackFaultText
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -260,7 +261,7 @@ fun PlayerScreen(
             )
 
             if (state.hasError) {
-                ErrorBanner(onRetry = viewModel::retry, modifier = Modifier.padding(top = 12.dp))
+                ErrorBanner(text = playbackFaultText(state.fault), onRetry = viewModel::retry, modifier = Modifier.padding(top = 12.dp))
             }
 
             Scrubber(
@@ -562,9 +563,9 @@ internal fun TextUnit.scaled(scale: Float, floor: Float): TextUnit =
 /** How long to wait for the player to be ready for a bookmarked book before seeking regardless. */
 private const val SEEK_READY_TIMEOUT_MS = 10_000L
 
-/** Shown when the stream stalls on an error (typically a lost connection); tap re-prepares. */
+/** Shown when the stream stalls on an error, saying which; tap re-prepares. */
 @Composable
-private fun ErrorBanner(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+private fun ErrorBanner(text: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
@@ -576,7 +577,7 @@ private fun ErrorBanner(onRetry: () -> Unit, modifier: Modifier = Modifier) {
     ) {
         Icon(Icons.Filled.Refresh, contentDescription = null, tint = Danger, modifier = Modifier.size(17.dp))
         Text(
-            stringResource(R.string.player_error_banner),
+            text,
             color = Danger,
             fontSize = 12.5.sp,
             lineHeight = 15.sp,

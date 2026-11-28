@@ -197,4 +197,11 @@ class PositionSyncerTest {
         h.syncer.pull()
         assertEquals(listOf("sync"), h.events)
     }
+
+    @Test
+    fun `a forced pull skips the quiet period`() = runTest {
+        val h = Harness(this)
+        h.syncer.pull(force = true)
+        assertEquals(listOf("sync(forced)"), h.events)
+    }
 }

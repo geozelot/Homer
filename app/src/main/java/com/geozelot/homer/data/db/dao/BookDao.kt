@@ -162,9 +162,15 @@ interface BookDao {
     )
     suspend fun idsWithPendingProbe(): List<String>
 
-    /** How many of those there are, so the settings row can say whether it is worth tapping. */
-    @Query("SELECT COUNT(*) FROM books WHERE totalDurationMs IS NULL")
-    fun observeCountWithoutDuration(): Flow<Int>
+    /**
+     * The books with no length yet, so the settings row can say whether a pass is worth tapping.
+     *
+     * Ids rather than a count, because the count has to leave out the books in ignored folders —
+     * the pass does, and a row counting them promised work no pass would ever do — and those are
+     * matched by path prefix in Kotlin (`IgnoredFolders.covers`), not in SQL.
+     */
+    @Query("SELECT id FROM books WHERE totalDurationMs IS NULL")
+    fun observeIdsWithoutDuration(): Flow<List<String>>
 
     @Upsert
     suspend fun upsert(books: List<BookEntity>)

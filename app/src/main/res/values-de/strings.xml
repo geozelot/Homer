@@ -62,7 +62,6 @@
     <string name="lock_unlock">Entsperren</string>
 
     <!-- Mini player -->
-    <string name="player_error_tap_retry">Wiedergabefehler — zum Wiederholen tippen</string>
     <string name="mini_player_cd_open">Wiedergabe öffnen</string>
 
     <!-- Edit book dialog -->
@@ -261,10 +260,14 @@
     <string name="sync_scanned_never">noch nie gescannt</string>
     <string name="sync_status_line">%1$s · %2$s</string>
     <string name="sync_measuring">Buch %1$d von %2$d · %3$d von %4$d Dateien…</string>
+    <string name="sync_measuring_tags">Buch %1$d von %2$d · Tags werden gelesen…</string>
     <string name="sync_pass_queued">Wartet auf seinen Zug…</string>
     <string name="lib_scan_now_crawling">Durchsucht · %1$s</string>
     <string name="lib_scan_now_covers">Holt Cover · %1$d von %2$d</string>
     <string name="lib_scan_now_lengths">Misst · Buch %1$d von %2$d · %3$d von %4$d Dateien</string>
+    <string name="lib_scan_now_tags">Liest Tags · Buch %1$d von %2$d</string>
+    <string name="server_trouble_error">Dein Server antwortet mit einem Fehler (HTTP %1$d), deshalb fragt Homer ihn vorerst nicht mehr</string>
+    <string name="server_trouble_unreachable">Dein Server ist nicht erreichbar, deshalb fragt Homer ihn vorerst nicht mehr</string>
     <string name="sync_show_hidden">Ausgeblendete Bücher zeigen</string>
     <string name="sync_rediscover">Neu suchen</string>
     <string name="sync_discovering">Server wird durchsucht…</string>
@@ -444,6 +447,11 @@
     <string name="player_chapters">Kapitel</string>
     <string name="player_series_volume">%1$s, Band %2$d</string>
     <string name="player_error_banner">Server nicht erreichbar — erneut versuchen</string>
+    <string name="player_error_server">Serverfehler (HTTP %1$d) — erneut versuchen</string>
+    <string name="player_error_server_unknown">Der Server meldet einen Fehler — erneut versuchen</string>
+    <string name="player_error_sign_in">Der Server lehnt die Anmeldung ab — erneut versuchen</string>
+    <string name="player_error_missing">Diese Datei ist nicht mehr auf dem Server — erneut versuchen</string>
+    <string name="player_error_other">Wiedergabe mit einem Fehler abgebrochen — erneut versuchen</string>
     <string name="player_speed_value">%1$s×</string>
     <string name="player_sleep_minutes">%1$d min</string>
     <string name="player_sleep_end_of_chapter">Kapitelende</string>

@@ -21,6 +21,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -43,6 +44,7 @@ class LibraryIndexWorker @AssistedInject constructor(
     private val libraryIndex: LibraryIndexRepository,
     private val passes: IndexPassStore,
     private val maintenance: LibraryMaintenance,
+    private val ignoredFolders: IgnoredFolders,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
@@ -194,30 +196,51 @@ class LibraryIndexWorker @AssistedInject constructor(
                 // re-arms what was tried and could not be measured, plus the tag read that rides
                 // along with it.
                 if (request.deep) libraryRepository.rearmDurations()
-                val pending = bookDao.idsWithPendingProbe()
+                // Not the books in ignored folders. They are out of the library — nobody sees them —
+                // and measuring them read their files off the server anyway, and kept the pass and
+                // its count going for books the library did not show.
+                val ignored = ignoredFolders.folders.first()
+                val pending = bookDao.idsWithPendingProbe().filterNot { IgnoredFolders.covers(ignored, it) }
                 Log.i(TAG, "measuring lengths for ${pending.size} book(s)")
                 report(request.pass)
                 var lastMeasureNotifyMs = 0L
-                durationEnricher.measureAll(pending) { p ->
+                val outcome = durationEnricher.measureAll(pending) { p ->
                     val now = System.currentTimeMillis()
-                    if (p.files >= p.fileTotal || now - lastMeasureNotifyMs >= PROGRESS_NOTIFY_INTERVAL_MS) {
+                    // The final update always lands. It used to be "every file is done", which a
+                    // pass that also reads tags reaches long before its last book — and from then on
+                    // every book passed the test, one notification each.
+                    val finished = p.books >= p.bookTotal && p.files >= p.fileTotal
+                    if (finished || now - lastMeasureNotifyMs >= PROGRESS_NOTIFY_INTERVAL_MS) {
                         lastMeasureNotifyMs = now
-                        // Both counts: books say how much is left, files say it is still moving.
-                        // One 1020-file book makes either number alone misleading.
+                        // The bar runs on books, which every kind of work in this pass belongs to.
+                        // It ran on files, so a pass with 45 files to measure and 140 books' tags to
+                        // read stood at 100% for nearly all of its run. Files still say that
+                        // something is moving inside a big book, while there are any left.
+                        val detail = if (p.files < p.fileTotal) {
+                            appContext.getString(R.string.sync_measuring, p.books, p.bookTotal, p.files, p.fileTotal)
+                        } else {
+                            appContext.getString(R.string.sync_measuring_tags, p.books, p.bookTotal)
+                        }
                         setForegroundSafely(
                             foregroundInfo(
                                 text = appContext.getString(R.string.index_notification_lengths),
-                                done = p.files,
-                                total = p.fileTotal,
-                                detail = appContext.getString(
-                                    R.string.sync_measuring, p.books, p.bookTotal, p.files, p.fileTotal,
-                                ),
+                                done = p.books,
+                                total = p.bookTotal,
+                                detail = detail,
                             ),
                         )
                         report(request.pass, p.files, p.fileTotal, p.books, p.bookTotal)
                     }
                 }
-                publish(appContext.getString(R.string.index_notification_publishing))
+                when (outcome) {
+                    DurationEnricher.MeasureOutcome.DONE -> Unit
+                    DurationEnricher.MeasureOutcome.OFFLINE -> Log.i(TAG, "lengths pass stopped: offline")
+                    DurationEnricher.MeasureOutcome.SERVER_TROUBLE -> Log.i(TAG, "lengths pass stopped: the server is failing")
+                }
+                // A server that is failing would only fail the publish too.
+                if (outcome != DurationEnricher.MeasureOutcome.SERVER_TROUBLE) {
+                    publish(appContext.getString(R.string.index_notification_publishing))
+                }
             }
         }
     }

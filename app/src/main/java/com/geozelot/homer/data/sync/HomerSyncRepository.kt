@@ -1,5 +1,6 @@
 package com.geozelot.homer.data.sync
 
+import android.content.Context
 import android.util.Log
 import androidx.room.withTransaction
 import com.geozelot.homer.data.auth.CredentialStore
@@ -19,7 +20,11 @@ import com.geozelot.homer.data.settings.LibrarySettings
 import com.geozelot.homer.data.webdav.DavRead
 import com.geozelot.homer.data.webdav.PreconditionFailedException
 import com.geozelot.homer.data.webdav.WebDavClient
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,6 +55,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class HomerSyncRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val webDavClient: WebDavClient,
     private val playbackStateDao: PlaybackStateDao,
     private val bookmarkDao: BookmarkDao,
@@ -74,6 +80,36 @@ class HomerSyncRepository @Inject constructor(
     private var cachedEtag: String? = null
     private var lastSyncAtMs = 0L
 
+    /** How a [sync] went — for the delivery worker, which retries the two that left work behind. */
+    enum class SyncOutcome {
+        /** No sync account, or progress sync is off: there is nowhere to sync to. */
+        NOT_SYNCING,
+
+        /** Nothing new here and synced moments ago, so the network was left alone. */
+        QUIET,
+
+        /** No connection. Anything unsent waits for [ProgressSyncWorker]. */
+        OFFLINE,
+
+        /** The round trip failed — a server error, a timeout. Anything unsent waits likewise. */
+        FAILED,
+
+        /** Pulled, merged and, where needed, pushed. */
+        SYNCED,
+    }
+
+    private val _pulledPositions = MutableSharedFlow<Set<String>>(extraBufferCapacity = 8)
+
+    /**
+     * Books whose position a sync has just replaced with a newer one from another device.
+     *
+     * The database is only half of applying it. The player holds its own position for the book it
+     * has loaded, and a paused player left there resumed from the old spot — and its next save,
+     * stamped later than the other device's, then overwrote the newer position everywhere. Whoever
+     * has that book loaded listens here and moves to it.
+     */
+    val pulledPositions: SharedFlow<Set<String>> = _pulledPositions.asSharedFlow()
+
     /**
      * Pull-merge-push in one pass. Private progress is always keyed to the **sync account**, never
      * the library backend — so a share-link library with no personal account stays device-local
@@ -83,24 +119,26 @@ class HomerSyncRepository @Inject constructor(
      * pausing, backgrounding, and explicit user actions — and leave it off for opportunistic
      * triggers like opening a book, which would otherwise sync several times a minute.
      */
-    suspend fun sync(force: Boolean = false) {
+    suspend fun sync(force: Boolean = false): SyncOutcome {
         val account = credentialStore.awaitSyncAccount()
         if (account == null) {
             Log.i(TAG, "sync skipped: no sync account (device-local only)")
-            return
+            return SyncOutcome.NOT_SYNCING
         }
         // Progress sync off = on-device only: never touch the .homer manifest.
         if (!librarySettings.progressSyncEnabled.first()) {
             Log.i(TAG, "sync skipped: progress sync disabled (device-only)")
-            return
+            return SyncOutcome.NOT_SYNCING
         }
         // Offline: don't burn the connect timeout on a doomed round-trip. Local Room writes have
-        // already happened; the next trigger (open, pause, chapter, background) syncs once online.
+        // already happened; what they changed is handed to the delivery worker, which sends it once
+        // there is a connection — whether or not Homer is still open by then.
         if (!networkMonitor.isOnline()) {
             Log.i(TAG, "sync skipped: offline")
-            return
+            deliverLaterIfUnsent()
+            return SyncOutcome.OFFLINE
         }
-        mutex.withLock {
+        return mutex.withLock {
             val now = System.currentTimeMillis()
             val localRevision = localRevision()
             val pushed = librarySettings.lastPushedRevision.first()
@@ -108,22 +146,37 @@ class HomerSyncRepository @Inject constructor(
             // Nothing new locally and we looked recently → don't touch the network at all. This is
             // the difference between "a sync costs a round trip" and "a sync costs nothing".
             if (!force && !dirty && now - lastSyncAtMs < QUIET_INTERVAL_MS) {
-                return
+                return@withLock SyncOutcome.QUIET
             }
             try {
                 reconcile(account, localRevision)
                 lastSyncAtMs = now
+                SyncOutcome.SYNCED
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "sync failed", e)
+                // One line for a network or server error: a sync fails the same way many times in a
+                // row while a server is down, and a stack trace each time pushed everything else out
+                // of the diagnostics log. Anything else is a bug here, and keeps its trace.
+                if (e is java.io.IOException) {
+                    Log.w(TAG, "sync failed: ${e.javaClass.simpleName}: ${e.message}")
+                } else {
+                    Log.w(TAG, "sync failed", e)
+                }
                 // The .homer dir may have been removed server-side; re-MKCOL next time. Drop the
                 // cached copy too — after a failure we can't assume we know the server's state.
                 ensuredDir = null
                 cachedBody = null
                 cachedEtag = null
+                if (dirty) ProgressSyncWorker.schedule(context)
+                SyncOutcome.FAILED
             }
         }
+    }
+
+    /** Hands the delivery to [ProgressSyncWorker] when there is anything this device has not sent. */
+    private suspend fun deliverLaterIfUnsent() {
+        if (localRevision() > librarySettings.lastPushedRevision.first()) ProgressSyncWorker.schedule(context)
     }
 
     /**
@@ -271,11 +324,18 @@ class HomerSyncRepository @Inject constructor(
             // these rows meanwhile: a pause saved during the download, or a book hidden from the
             // details card, was overwritten by the older manifest copy it had already beaten. A pull
             // that has lost its lead is skipped; the next sync sees the newer row and publishes it.
+            // The books whose position actually moved, for whoever has one of them loaded.
+            val moved = mutableSetOf<String>()
             db.withTransaction {
                 for (pull in positionPulls) {
                     val current = playbackStateDao.findByBookId(pull.bookId)
                     if (current == null || current.updatedAt == localPos[pull.bookId]?.updatedAt) {
                         playbackStateDao.upsert(pull)
+                        if (current == null || current.currentMediaId != pull.currentMediaId ||
+                            current.positionMs != pull.positionMs
+                        ) {
+                            moved += pull.bookId
+                        }
                     }
                 }
                 for ((bookId, ts, list) in bookmarkPulls) {
@@ -295,6 +355,7 @@ class HomerSyncRepository @Inject constructor(
             if (positionPulls.isNotEmpty() || bookmarkPulls.isNotEmpty() || overridePulls.isNotEmpty()) {
                 Log.i(TAG, "pulled ${positionPulls.size} positions, ${bookmarkPulls.size} bookmark sets, ${overridePulls.size} overrides")
             }
+            if (moved.isNotEmpty()) _pulledPositions.tryEmit(moved)
 
             // Drop entries that carry no information. Without this the manifest only ever grows:
             // every book ever opened keeps a dead record that costs bytes on every transfer.

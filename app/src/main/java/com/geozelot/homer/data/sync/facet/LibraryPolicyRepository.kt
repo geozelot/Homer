@@ -104,7 +104,7 @@ class LibraryPolicyRepository @Inject constructor(
             } catch (e: Exception) {
                 // Not a 404 — getText answers null for that. Something went wrong reading a folder
                 // that may be the one carrying the rule, so nothing is concluded.
-                Log.w(TAG, "reading rules at '$path' failed", e)
+                Log.w(TAG, "reading rules at '$path' failed: ${e.javaClass.simpleName}: ${e.message}")
                 return null
             } ?: continue
 

@@ -23,6 +23,7 @@ import com.geozelot.homer.data.download.DownloadManager
 import com.geozelot.homer.data.library.BookCover
 import com.geozelot.homer.data.library.BookEditor
 import com.geozelot.homer.data.library.IgnoredFolders
+import com.geozelot.homer.data.net.ServerAnswers
 import com.geozelot.homer.data.library.IndexPass
 import com.geozelot.homer.data.library.LibraryIndexManager
 import com.geozelot.homer.data.library.LibraryMaintenance
@@ -388,7 +389,11 @@ class HomeViewModel @Inject constructor(
     private val storage: StorageCoordinator,
     private val bookEdit: BookEditCoordinator,
     private val ignoredFolderStore: IgnoredFolders,
+    serverAnswers: ServerAnswers,
 ) : ViewModel() {
+
+    /** Non-null while the server keeps failing requests — the upkeep rows say so instead of counting. */
+    val serverTrouble: StateFlow<ServerAnswers.Trouble?> = serverAnswers.trouble
 
     val account: StateFlow<NextcloudCredentials?> = authRepository.credentials
 
@@ -885,9 +890,13 @@ class HomeViewModel @Inject constructor(
     /** Stops everything queued or running. Every pass resumes where it stopped. */
     fun stopIndexing() = libraryIndexManager.cancel()
 
-    /** How many books still have no length, so the settings row can say whether it is worth a tap. */
-    val unmeasuredCount: StateFlow<Int> = bookDao.observeCountWithoutDuration()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    /**
+     * How many books still have no length, so the settings row can say whether it is worth a tap.
+     * Not counting ignored folders, which the pass leaves alone too.
+     */
+    val unmeasuredCount: StateFlow<Int> = combine(bookDao.observeIdsWithoutDuration(), ignoredFolderStore.folders) { ids, ignored ->
+        if (ignored.isEmpty()) ids.size else ids.count { !IgnoredFolders.covers(ignored, it) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     /** How many books still have no cached art — the artwork row's completeness. */
     val artlessCount: StateFlow<Int> = bookDao.observeCountWithoutArt()

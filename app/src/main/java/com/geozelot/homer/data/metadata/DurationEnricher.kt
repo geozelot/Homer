@@ -10,6 +10,7 @@ import com.geozelot.homer.data.db.entity.ChapterTier
 import com.geozelot.homer.data.db.entity.bookTotalDurationMs
 import com.geozelot.homer.data.download.DownloadStorage
 import com.geozelot.homer.data.net.NetworkMonitor
+import com.geozelot.homer.data.net.ServerAnswers
 import com.geozelot.homer.data.settings.LibrarySettings
 import com.geozelot.homer.data.webdav.WebDavClient
 import java.util.Collections
@@ -55,6 +56,7 @@ class DurationEnricher @Inject constructor(
     private val mp4ChapterParser: Mp4ChapterParser,
     private val librarySettings: LibrarySettings,
     private val networkMonitor: NetworkMonitor,
+    private val serverAnswers: ServerAnswers,
     private val downloadStorage: DownloadStorage,
 ) {
     private val scope = CoroutineScope(
@@ -74,6 +76,18 @@ class DurationEnricher @Inject constructor(
         val bookTotal: Int,
     )
 
+    /** How a whole-library pass ended, so the caller can say why it stopped short. */
+    enum class MeasureOutcome {
+        /** Every book was visited. */
+        DONE,
+
+        /** The connection dropped; a later pass resumes where this one stopped. */
+        OFFLINE,
+
+        /** The server kept failing ([ServerAnswers.trouble]); nothing more was asked of it. */
+        SERVER_TROUBLE,
+    }
+
     /** Fire-and-forget; no-op if this book is already fully measured or being measured. */
     fun enrich(bookId: String) {
         scope.launch { measure(bookId) }
@@ -89,8 +103,13 @@ class DurationEnricher @Inject constructor(
      *
      * Stops early when the connection drops: [measure] declines to record anything as unmeasurable
      * while offline, so continuing would just burn a 30-second timeout per file for nothing.
+     *
+     * And when the server keeps failing, for the same reason. The phone being online said nothing
+     * about the server: one answering HTTP 500 to everything had this pass read all 147 books of a
+     * library in turn, seven seconds and a failed player each, and record every one of them as
+     * having no genre.
      */
-    suspend fun measureAll(bookIds: List<String>, onProgress: suspend (MeasureProgress) -> Unit) {
+    suspend fun measureAll(bookIds: List<String>, onProgress: suspend (MeasureProgress) -> Unit): MeasureOutcome {
         // Files as well as books. A "book" here can be a 1020-file complete edition, so book-level
         // progress alone sat on "1 of 226" for the whole of it — which reads as a hang, and was
         // reported as one. Books alone say how much is left; files say that something is moving.
@@ -113,7 +132,11 @@ class DurationEnricher @Inject constructor(
             coroutineContext.ensureActive()
             if (!networkMonitor.isOnline()) {
                 Log.i(TAG, "measureAll: offline after $index/${bookIds.size} books, stopping")
-                return
+                return MeasureOutcome.OFFLINE
+            }
+            if (serverAnswers.trouble.value != null) {
+                Log.i(TAG, "measureAll: the server is failing; stopping after $index/${bookIds.size} books")
+                return MeasureOutcome.SERVER_TROUBLE
             }
             // Counted as it STARTS. Advanced only by a finished file, the counter skipped every
             // book that needed just a tag read, and sat on the previous book while the first file
@@ -126,6 +149,7 @@ class DurationEnricher @Inject constructor(
         }
         filesDone.set(fileTotal)
         publish(bookIds.size)
+        return MeasureOutcome.DONE
     }
 
     /** The measurement itself. Suspends until this book is done; no-op if it is already in hand. */
@@ -198,17 +222,18 @@ class DurationEnricher @Inject constructor(
                             // only wait out its timeout and be discarded, so stop claiming files
                             // and let a later pass resume — unless this one is on the device, in
                             // which case the network was never in the path at all.
-                            if (localUri == null && !networkMonitor.isOnline()) return@withPermit
+                            if (localUri == null && !serverUsable()) return@withPermit
                             val url = localUri?.toString()
                                 ?: webDavClient.urlFor(credentials, libraryRoot, file.relativePath).toString()
                             val measured = measureFile(url, file.sizeBytes, probeSlot, state)
 
                             if (measured != null) {
                                 audioFileDao.updateDuration(file.relativePath, measured)
-                            } else if (localUri != null || networkMonitor.isOnline()) {
+                            } else if (localUri != null || serverAnswers.answeredOk(url)) {
                                 // Only a negative answer we can trust: the file was here on the
-                                // device, or we are still online — so "no duration" is about the
-                                // file rather than about the connection.
+                                // device, or the server delivered it and it still held no length.
+                                // "Online" used to be enough, and a server answering HTTP 500 is
+                                // online — so its errors were recorded as files without a length.
                                 audioFileDao.markDurationAttempted(file.relativePath)
                             }
                             state.fileDone(bookId)
@@ -223,6 +248,12 @@ class DurationEnricher @Inject constructor(
             var firstProbe: DurationExtractor.Probe? = state.firstProbe
             // null when the book already had its tags and no read was needed at all.
             var tagsSource: String? = null
+            // Where the tags were read from, so an empty answer can be checked against what the
+            // server actually said before it is recorded as "this book has none".
+            var tagUrl: String? = null
+            var tagLocal = false
+            // Set when the read was wanted but not attempted, because the server is failing.
+            var tagReadSkipped = false
             val fromHeader = state.fromHeader
             val fromFastProbe = state.fromFastProbe
             val fromFullProbe = state.fromFullProbe
@@ -238,10 +269,14 @@ class DurationEnricher @Inject constructor(
             if ((needsGenre && genre == null) || (needsLanguage && language == null) ||
                 (needsChapters && firstProbe == null)
             ) {
-                files.firstOrNull()?.let { first ->
+                val tagFile = files.firstOrNull()
+                if (tagFile != null && local[tagFile.relativePath] == null && !serverUsable()) tagReadSkipped = true
+                tagFile?.takeUnless { tagReadSkipped }?.let { first ->
                     coroutineContext.ensureActive()
+                    tagLocal = local[first.relativePath] != null
                     val url = local[first.relativePath]?.toString()
                         ?: webDavClient.urlFor(credentials, libraryRoot, first.relativePath).toString()
+                    tagUrl = url
                     val fromHeaderTag = audioHeaderTags.read(url)
                     if (fromHeaderTag != null) {
                         tagsSource = "header"
@@ -267,19 +302,39 @@ class DurationEnricher @Inject constructor(
             }
             if (needsGenre && genre != null) bookDao.updateGenre(bookId, genre)
             if (needsLanguage && language != null) bookDao.updateLanguage(bookId, language)
-            // No genre in the tags, or the probe itself failed: settle it so the next open
-            // doesn't stream this book's first file all over again for the same answer.
+            // Whether an empty answer about this book's tags can be believed: the first file was read
+            // here on the device, or the server delivered it. Not merely "online" — see [ServerAnswers].
+            //
+            // When no tag read ran, the answers came from the duration probes of the first file, so
+            // that file's own answer is the one to check.
+            val firstFile = files.firstOrNull()
+            val readFrom = tagUrl
+            val tagsTrusted = !tagReadSkipped && when {
+                readFrom != null -> tagLocal || serverAnswers.answeredOk(readFrom)
+                firstFile == null -> true
+                local[firstFile.relativePath] != null -> true
+                else -> serverAnswers.answeredOk(
+                    webDavClient.urlFor(credentials, libraryRoot, firstFile.relativePath).toString(),
+                )
+            }
+
+            // No genre in the tags: settle it so the next open doesn't stream this book's first file
+            // all over again for the same answer. A read that FAILED is not that answer, and is left
+            // for the next pass instead of being recorded as a book without a genre.
             if (((needsGenre && genre == null) || (needsLanguage && language == null) ||
                     (needsChapters && firstProbe == null)) &&
-                networkMonitor.isOnline()
+                tagsTrusted
             ) {
                 bookDao.markMetadataAttempted(bookId)
             }
 
             // Persist embedded chapters (empty = none found) and settle the tier so we don't
-            // re-probe on every open.
-            if (needsChapters && firstProbe != null) {
+            // re-probe on every open. Only on a read that worked: a settled tier is never probed
+            // again, so a server error here would have settled the book as having no chapters.
+            if (needsChapters && firstProbe != null && tagsTrusted) {
                 var marks = firstProbe.chapters
+                // Whether an empty chpl answer is one: the copy was here, or the server delivered it.
+                var chplTrusted = true
                 // ID3 CHAP covers MP3; for MP4/M4B (no ID3 chapters) fall back to the Nero
                 // `chpl` parser over the same authed source.
                 val first = files.firstOrNull()
@@ -292,13 +347,17 @@ class DurationEnricher @Inject constructor(
                         ?: webDavClient.urlFor(credentials, libraryRoot, first.relativePath).toString()
                     marks = mp4ChapterParser.parse(url)
                     if (marks.isNotEmpty()) Log.i(TAG, "book $bookId: ${marks.size} chapters from mp4 chpl")
+                    chplTrusted = marks.isNotEmpty() || local[first.relativePath] != null || serverAnswers.answeredOk(url)
                 }
-                chapterDao.replaceForBook(
-                    bookId,
-                    marks.mapIndexed { i, m -> ChapterEntity(bookId = bookId, sortIndex = i, title = m.title, startMs = m.startMs) },
-                )
-                bookDao.updateChapterTier(bookId, if (marks.isNotEmpty()) ChapterTier.EMBEDDED else ChapterTier.NONE)
-                if (marks.isNotEmpty()) Log.i(TAG, "book $bookId: ${marks.size} embedded chapters")
+                // A failed read settles nothing: the tier stays undetermined and the next pass asks again.
+                if (chplTrusted) {
+                    chapterDao.replaceForBook(
+                        bookId,
+                        marks.mapIndexed { i, m -> ChapterEntity(bookId = bookId, sortIndex = i, title = m.title, startMs = m.startMs) },
+                    )
+                    bookDao.updateChapterTier(bookId, if (marks.isNotEmpty()) ChapterTier.EMBEDDED else ChapterTier.NONE)
+                    if (marks.isNotEmpty()) Log.i(TAG, "book $bookId: ${marks.size} embedded chapters")
+                }
             }
 
             // The same rule LibraryScanner applies, from the same function so the two cannot
@@ -317,6 +376,12 @@ class DurationEnricher @Inject constructor(
             inFlight.remove(bookId)
         }
     }
+
+    /**
+     * Whether reading from the server is worth trying: the phone is online and the server is not in
+     * the middle of failing every request.
+     */
+    private fun serverUsable(): Boolean = networkMonitor.isOnline() && serverAnswers.trouble.value == null
 
     /**
      * The shared tallies for one book's concurrent measure pass.

@@ -37,6 +37,7 @@ import com.geozelot.homer.data.library.LibraryStanding
 import com.geozelot.homer.data.library.Restriction
 import com.geozelot.homer.data.library.ScanState
 import com.geozelot.homer.data.library.scanProgressLine
+import com.geozelot.homer.data.net.ServerAnswers
 import com.geozelot.homer.data.sync.facet.CrawlSummary
 import com.geozelot.homer.data.sync.facet.IndexActivity
 import com.geozelot.homer.ui.components.ConfirmDialog
@@ -89,6 +90,7 @@ fun LibraryUpkeepScreen(
     val indexActivity by viewModel.indexActivity.collectAsStateWithLifecycle()
     val wifiOnly by viewModel.wifiOnlyDownloads.collectAsStateWithLifecycle()
     val unmeasured by viewModel.unmeasuredCount.collectAsStateWithLifecycle()
+    val serverTrouble by viewModel.serverTrouble.collectAsStateWithLifecycle()
     val artless by viewModel.artlessCount.collectAsStateWithLifecycle()
     val corrections by viewModel.correctionCount.collectAsStateWithLifecycle()
     val unpublished by viewModel.unpublishedCorrections.collectAsStateWithLifecycle()
@@ -149,6 +151,7 @@ fun LibraryUpkeepScreen(
                 queued = queued,
                 progress = indexProgress,
                 scanState = scanState,
+                serverTrouble = serverTrouble,
                 bookCount = bookCount,
                 lastScannedAt = lastScannedAt,
                 now = now,
@@ -365,6 +368,7 @@ private fun ScanRow(
     queued: Set<IndexPass>,
     progress: LibraryIndexManager.IndexProgress?,
     scanState: ScanState,
+    serverTrouble: ServerAnswers.Trouble?,
     bookCount: Int,
     lastScannedAt: Long?,
     now: Long,
@@ -389,14 +393,22 @@ private fun ScanRow(
             } else {
                 stringResource(R.string.index_notification_covers)
             }
-            progress?.pass == IndexPass.LENGTHS -> if (progress.total > 0) {
-                stringResource(
+            // Files while there are files; the books after that are tag reads, and say so. Keyed on
+            // files alone, a pass with 140 tags to read and no files left showed nothing but
+            // "Measuring lengths" — or a finished file count — for most of its run.
+            progress?.pass == IndexPass.LENGTHS -> when {
+                progress.total > 0 && progress.done < progress.total -> stringResource(
                     R.string.lib_scan_now_lengths,
                     progress.books, progress.bookTotal, progress.done, progress.total,
                 )
-            } else {
-                stringResource(R.string.index_notification_lengths)
+                progress.bookTotal > 0 -> stringResource(R.string.lib_scan_now_tags, progress.books, progress.bookTotal)
+                else -> stringResource(R.string.index_notification_lengths)
             }
+            // Said before "waiting its turn" and before the last scan: while the server fails every
+            // request, the passes stop, and the honest status is why.
+            serverTrouble is ServerAnswers.Trouble.ServerError ->
+                stringResource(R.string.server_trouble_error, serverTrouble.code)
+            serverTrouble == ServerAnswers.Trouble.Unreachable -> stringResource(R.string.server_trouble_unreachable)
             busy -> stringResource(R.string.sync_pass_queued)
             bookCount == 0 -> stringResource(R.string.lib_books_none)
             else -> statusLine(bookCount, lastScannedAt, now)
