@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -72,15 +73,51 @@ class LoginViewModel @Inject constructor(
     private var loginJob: Job? = null
 
     fun setSyncMode(enabled: Boolean) {
+        // Signing in for progress sync is a different login from the library's. One still running
+        // from an earlier step has nothing to do with it, and its spinner must not be this form's.
+        if (enabled != syncMode) abandon()
         syncMode = enabled
         // The error goes with the mode. This ViewModel is one instance for the whole setup flow, so
         // without clearing it a failed share link a step ago is still on screen under a form that
         // has nothing to do with it.
         if (enabled) _uiState.value = _uiState.value.copy(mode = Mode.ACCOUNT, error = null)
+        settleStale()
     }
 
     fun setMode(mode: Mode) {
+        // The other half of the screen: a login for this half, still running, is abandoned. Left
+        // running, its "connecting" greyed out the other form — an empty link field that could not
+        // be typed into, under a spinner for a server nobody had entered there.
+        if (mode != _uiState.value.mode) abandon()
         _uiState.value = _uiState.value.copy(mode = mode, error = null)
+        settleStale()
+    }
+
+    /** Stops a login that is still running and gives the form back. */
+    private fun abandon() {
+        loginJob?.cancel()
+        loginJob = null
+        _uiState.value = _uiState.value.copy(status = Status.Idle)
+    }
+
+    /**
+     * Never a spinner with nothing turning it. The status of a login that ended without saying so is
+     * dropped whenever a form is shown — this ViewModel outlives each of setup's login steps, and a
+     * status left behind by one greyed out the next.
+     */
+    private fun settleStale() {
+        if (loginJob?.isActive != true && _uiState.value.status != Status.Idle) {
+            _uiState.value = _uiState.value.copy(status = Status.Idle)
+        }
+    }
+
+    /**
+     * A login that worked. The form goes back to rest — it used to stay "connecting" or "waiting for
+     * the browser" for good, because success was left to navigation, and the next login step of the
+     * same setup (signing in for progress sync after opening a share link) opened greyed out.
+     */
+    private fun succeeded() {
+        _uiState.value = _uiState.value.copy(status = Status.Idle, error = null)
     }
 
     fun onServerUrlChange(value: String) {
@@ -102,8 +139,13 @@ class LoginViewModel @Inject constructor(
         loginJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(status = Status.Connecting, error = null)
             try {
-                when (val result = authRepository.useShare(_uiState.value.shareUrl, _uiState.value.sharePassword)) {
-                    is ShareResolver.Result.Ok -> Unit // AuthState flips; app navigates away
+                // Bounded. A server that never answers held this at "connecting" for as long as every
+                // request it makes could take to time out — minutes — with the form disabled.
+                val result = withTimeoutOrNull(SHARE_TIMEOUT_MS) {
+                    authRepository.useShare(_uiState.value.shareUrl, _uiState.value.sharePassword)
+                } ?: ShareResolver.Result.Unreachable
+                when (result) {
+                    is ShareResolver.Result.Ok -> succeeded() // AuthState flips; app navigates away
                     ShareResolver.Result.PasswordRequired -> fail(R.string.login_err_share_password)
                     ShareResolver.Result.NotFound -> fail(R.string.login_err_share_not_found)
                     ShareResolver.Result.Unreachable -> fail(R.string.login_err_unreachable)
@@ -124,7 +166,14 @@ class LoginViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(status = Status.Connecting, error = null)
             try {
                 Log.d(TAG, "startLogin: server='${_uiState.value.serverUrl}'") // Log.d: stripped from release
-                val init = authRepository.beginLogin(_uiState.value.serverUrl)
+                // Bounded, like the share link: one unanswered request was otherwise a minute of a
+                // disabled form, a connect timeout and a read timeout back to back.
+                val init = withTimeoutOrNull(CONNECT_TIMEOUT_MS) { authRepository.beginLogin(_uiState.value.serverUrl) }
+                if (init == null) {
+                    Log.w(TAG, "startLogin: no answer from the server within ${CONNECT_TIMEOUT_MS / 1000}s")
+                    fail(R.string.login_err_unreachable)
+                    return@launch
+                }
                 _openBrowser.send(init.login)
                 _uiState.value = _uiState.value.copy(status = Status.WaitingForBrowser)
 
@@ -143,6 +192,7 @@ class LoginViewModel @Inject constructor(
                     }
                     if (credentials != null) {
                         Log.i(TAG, "startLogin: success, credentials saved")
+                        succeeded()
                         // Account mode: AuthState flips app-wide. Sync mode: signal the screen to
                         // navigate back (the library is unchanged; only the sync account was added).
                         if (syncMode) _linked.send(Unit)
@@ -179,5 +229,11 @@ class LoginViewModel @Inject constructor(
         const val TAG = "HomerAuth"
         const val POLL_INTERVAL_MS = 2_000L
         const val POLL_TIMEOUT_MS = 5 * 60 * 1_000L
+
+        /** Starting a login is one small request; a server silent this long is not going to answer. */
+        const val CONNECT_TIMEOUT_MS = 20_000L
+
+        /** Opening a share link asks a few things of the server in turn, so it gets a little longer. */
+        const val SHARE_TIMEOUT_MS = 30_000L
     }
 }

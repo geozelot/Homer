@@ -785,7 +785,7 @@
     <string name="help_row_shelf">On a shelf: whether it is a series or a collection. Opened, it shows the arrow that closes it instead.</string>
     <string name="help_row_index">On a book: where it sits in the shelf it is on.</string>
     <string name="help_cover_offline">Top right: downloaded, so it plays without a connection — on a shelf, with how many of its books are, when not all of them.</string>
-    <string name="help_row_offline">Downloaded: it plays without a connection.</string>
+    <string name="help_row_offline">Top right of the cover: downloaded, so it plays without a connection.</string>
     <string name="help_cover_length">Bottom left: how long it runs — for a shelf, all of it together.</string>
     <string name="help_cover_index_off">Where a book sits in its series — hidden while the arrangement is flat, because the shelf it counts against is not on screen.</string>
 

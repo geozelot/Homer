@@ -750,7 +750,7 @@
     <string name="help_row_shelf">Bei einem Regal: ob es eine Serie oder eine Sammlung ist. Geöffnet zeigt es stattdessen den Pfeil, der es schließt.</string>
     <string name="help_row_index">Bei einem Buch: wo es im Regal steht, auf dem es liegt.</string>
     <string name="help_cover_offline">Oben rechts: heruntergeladen, spielt also ohne Verbindung — bei einem Regal mit der Zahl seiner Bücher, wenn es nicht alle sind.</string>
-    <string name="help_row_offline">Heruntergeladen: spielt ohne Verbindung.</string>
+    <string name="help_row_offline">Oben rechts auf dem Cover: heruntergeladen, spielt also ohne Verbindung.</string>
     <string name="help_cover_length">Unten links: wie lange es läuft — bei einem Regal alles zusammen.</string>
     <string name="help_cover_index_off">Wo ein Buch in seiner Serie steht — bei einzelner Anordnung ausgeblendet, weil das zugehörige Regal gar nicht zu sehen ist.</string>
 

@@ -225,7 +225,7 @@ fun LibraryHelpCard(
             } else {
                 HelpMark(icon = null, badge = "#3", text = stringResource(R.string.help_cover_index_off))
             }
-            // Both views draw it: a cover corner in the grid, the last mark in a list row.
+            // Both views draw it in the same place: the top-right corner of the cover.
             HelpMark(
                 Icons.Filled.Download,
                 stringResource(if (gridView) R.string.help_cover_offline else R.string.help_row_offline),

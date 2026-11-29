@@ -71,9 +71,10 @@ internal enum class CoverCorner {
  * arm's length and were the ones asked to grow; the bottom corner carries a duration and was
  * explicitly left where it was.
  *
- * There was a third, for a list row's cover, with its slant relaxed to fit at all — and even then
- * two of them took a third of a 46dp cover. A list row writes the same facts beside its menu now
- * (`RowMarks`), so every cover with corners on it is a grid cover.
+ * A list row's 46dp cover carries ONE: whether the book is on this device, in [SMALL]. Two of them —
+ * the number as well — took a third of the cover, so the number stays beside the row's menu
+ * (`RowMarks`). The offline mark came back here because out there it shared that slot with the
+ * number and with a shelf's kind mark, and the marks changed places from row to row.
  */
 internal enum class BadgeSize(
     val glyph: Dp,
@@ -93,6 +94,9 @@ internal enum class BadgeSize(
 
     /** The bottom corner of a grid card — a duration, and no glyph to make legible. */
     MEDIUM(15.dp, 12.sp, 14.sp, 8.dp, 13.dp, 4.dp, 4.dp, 0.55f),
+
+    /** A list row's cover, which has room for one glyph in one corner and nothing else. */
+    SMALL(11.dp, 10.sp, 12.sp, 4.dp, 7.dp, 2.dp, 2.dp, 0.55f),
 }
 
 /** The scrim behind cover furniture: dark enough to read on any artwork, light enough to see through. */

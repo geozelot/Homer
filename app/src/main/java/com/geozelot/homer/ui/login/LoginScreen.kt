@@ -1,6 +1,7 @@
 package com.geozelot.homer.ui.login
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -77,6 +78,12 @@ fun LoginScreen(
     // Sync mode: navigate back once the sync account is linked (the library is unchanged).
     LaunchedEffect(Unit) { viewModel.linked.collect { onLinked() } }
 
+    // The system back gesture stops the login too, the same as the arrow — see the header below.
+    BackHandler(enabled = onBack != null) {
+        viewModel.cancelLogin()
+        onBack?.invoke()
+    }
+
     // Edge-to-edge is on and the window doesn't fit system windows, so without safeDrawingPadding
     // the share-link form's password field and submit button end up behind the keyboard with no way
     // to reach them, and content can sit under the status/nav bars.
@@ -90,8 +97,10 @@ fun LoginScreen(
             modifier = Modifier.fillMaxWidth().height(48.dp).padding(start = LeadingIconInset),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            onBack?.let {
-                IconButton(onClick = it) {
+            onBack?.let { back ->
+                // Leaving stops the login: one left polling behind the previous step greyed out
+                // whichever login form came next.
+                IconButton(onClick = { viewModel.cancelLogin(); back() }) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.action_back),
@@ -231,6 +240,15 @@ fun LoginScreen(
                         }
                     }
                 }
+            }
+
+            // Connecting can take a while on a server that is slow to answer, and the form is disabled
+            // meanwhile — so it can be called off, as waiting for the browser always could.
+            if (state.status == LoginViewModel.Status.Connecting) {
+                HomerTextButton(
+                    onClick = viewModel::cancelLogin,
+                    modifier = Modifier.padding(top = 8.dp),
+                ) { Text(stringResource(R.string.action_cancel)) }
             }
 
             state.error?.let { error ->

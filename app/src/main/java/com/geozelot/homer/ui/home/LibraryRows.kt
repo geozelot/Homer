@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,14 +99,23 @@ internal fun BookListRow(
             .alpha(if (book.hidden) 0.5f else 1f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // A bare cover. The grid's corner marks are beside the menu instead — see RowMarks.
+        // The cover carries one mark, top right as in the grid: whether the book is on this device.
+        // The volume number is beside the menu — see RowMarks.
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CoverArt(
-                model = book.coverModel,
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-            )
+            val offline = stringResource(R.string.details_offline)
+            Box(modifier = Modifier.size(46.dp).clip(RoundedCornerShape(8.dp))) {
+                CoverArt(model = book.coverModel, modifier = Modifier.fillMaxSize())
+                if (book.isDownloaded) {
+                    OfflineBadge(
+                        corner = CoverCorner.TOP_END,
+                        size = BadgeSize.SMALL,
+                        // Said, as the mark beside the menu was: cover furniture is otherwise silent.
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .semantics { contentDescription = offline },
+                    )
+                }
+            }
             // Same bar, same place, whatever view a book appears in.
             if (book.hasVisibleProgress()) {
                 ProgressBar(
@@ -147,7 +157,7 @@ internal fun BookListRow(
                 modifier = Modifier.padding(top = MetaChipSlot.TitleGap),
             )
         }
-        RowMarks(index = volumeIndexFor(book, ctx), downloaded = book.isDownloaded)
+        RowMarks(index = volumeIndexFor(book, ctx))
         Box {
             // Not an IconButton. Its 48dp minimum was what actually set a list row's height — the
             // 46dp cover beside it never got the chance — so every row in the library was as tall
@@ -174,27 +184,25 @@ internal fun BookListRow(
 }
 
 /**
- * What the grid writes in a cover's corners, written beside a list row's menu instead.
+ * The mark beside a list row's menu: a book's volume number, or a folded shelf's kind.
  *
- * A 46dp cover could not carry them. The round badges that fitted were most of a corner each, so
- * two of them took a third of the artwork, and the row is the view where a cover is smallest and
- * a reader most needs to recognise it. Out here they are read in passing as the row's last words:
- * the volume number, then whether the book is on this device — the cover's own left-to-right.
+ * One mark per row, always in the same slot, so a column of rows reads down it. The offline mark
+ * used to sit here too, after the number — so it took the number's place on a book without one, and
+ * a shelf's place on the rows around it, and the marks shifted from row to row. It is on the cover
+ * now, which it can share with nothing (`OfflineBadge`).
  *
- * Quiet, like the corners were: one tone for all of them, so they read as one set of markings
- * rather than a row of differently coloured signals.
+ * Quiet: one tone, read in passing as the row's last word.
  */
 @Composable
 private fun RowMarks(
     /** The volume number — see `volumeIndexFor`; null for none. */
     index: Int? = null,
-    downloaded: Boolean = false,
     /** A folded shelf's kind mark, which the book rows' number stands in for. */
     shelf: ImageVector? = null,
 ) {
     // Nothing at all rather than an empty run with its gap, which would take width from the title
     // for a row that has nothing to say here.
-    if (index == null && !downloaded && shelf == null) return
+    if (index == null && shelf == null) return
     Row(
         modifier = Modifier.padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -202,7 +210,6 @@ private fun RowMarks(
     ) {
         shelf?.let { RowMarkIcon(it, null) }
         index?.let { Text("#$it", style = TabularSmall, color = Muted, fontWeight = FontWeight.SemiBold) }
-        if (downloaded) RowMarkIcon(Icons.Filled.Download, stringResource(R.string.details_offline))
     }
 }
 
