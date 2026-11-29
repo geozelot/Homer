@@ -43,7 +43,7 @@ import com.geozelot.homer.ui.theme.Parchment
 import com.geozelot.homer.ui.theme.SectionLabel
 import com.geozelot.homer.ui.theme.SerifTitle
 import com.geozelot.homer.ui.theme.Surface2
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 
 /**
  * What this screen is, what its marks mean, and what can be done with it.
@@ -227,7 +227,7 @@ fun LibraryHelpCard(
             }
             // Both views draw it in the same place: the top-right corner of the cover.
             HelpMark(
-                Icons.Filled.Download,
+                Icons.Filled.DownloadDone,
                 stringResource(if (gridView) R.string.help_cover_offline else R.string.help_row_offline),
             )
             // The grid alone carries a length on the cover; a list row says it in its meta line.

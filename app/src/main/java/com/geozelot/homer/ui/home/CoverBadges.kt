@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -209,13 +209,13 @@ internal fun BadgeText(text: String, size: BadgeSize, color: Color = Parchment) 
 /**
  * "Downloaded".
  *
- * The arrow-over-a-bar, which is what the three download menu items that produce this state already
- * use — so the mark on the cover and the action that put it there are the same symbol.
+ * A tick over a bar — `DownloadDone`: the bar of the menu's download arrow, with the arrow replaced
+ * by the tick that says it has happened.
  *
- * It was `OfflinePin`, a tick inside a ring, on the reasoning that at badge size an arrow reads as
- * an action still to be taken rather than a state already reached. That is a real cost and it is
- * being paid deliberately: matching the menu, and the convention every other app uses, is worth more
- * than avoiding a momentary misreading of a corner that also has a count beside it.
+ * It was the plain download arrow for a while, to match the menu items that put a book here. On a
+ * cover that read as the command rather than the state — "download this", on a book that already
+ * was — which is the misreading the tick was there to prevent in the first place. The menu keeps the
+ * arrow, because there it IS the command; the cover says the result.
  */
 @Composable
 internal fun OfflineBadge(
@@ -225,7 +225,7 @@ internal fun OfflineBadge(
     size: BadgeSize = BadgeSize.LARGE,
 ) {
     CoverBadge(corner, modifier, size) {
-        BadgeIcon(Icons.Filled.Download, size)
+        BadgeIcon(Icons.Filled.DownloadDone, size)
         count?.let { BadgeText(it, size) }
     }
 }
