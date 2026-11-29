@@ -18,6 +18,7 @@ import com.geozelot.homer.data.db.entity.PlaybackStateEntity
 import com.geozelot.homer.data.net.NetworkMonitor
 import com.geozelot.homer.data.settings.LibrarySettings
 import com.geozelot.homer.data.webdav.DavRead
+import com.geozelot.homer.data.webdav.HttpStatusException
 import com.geozelot.homer.data.webdav.PreconditionFailedException
 import com.geozelot.homer.data.webdav.WebDavClient
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -94,6 +95,12 @@ class HomerSyncRepository @Inject constructor(
         /** The round trip failed — a server error, a timeout. Anything unsent waits likewise. */
         FAILED,
 
+        /**
+         * The server refused this device (401, 403): the app password was revoked, the account
+         * changed. Asking again changes nothing until somebody signs in again.
+         */
+        REFUSED,
+
         /** Pulled, merged and, where needed, pushed. */
         SYNCED,
     }
@@ -168,16 +175,23 @@ class HomerSyncRepository @Inject constructor(
                 ensuredDir = null
                 cachedBody = null
                 cachedEtag = null
-                if (dirty) ProgressSyncWorker.schedule(context)
-                SyncOutcome.FAILED
+                if (e is HttpStatusException && (e.code == 401 || e.code == 403)) {
+                    SyncOutcome.REFUSED
+                } else {
+                    if (dirty) ProgressSyncWorker.schedule(context)
+                    SyncOutcome.FAILED
+                }
             }
         }
     }
 
     /** Hands the delivery to [ProgressSyncWorker] when there is anything this device has not sent. */
     private suspend fun deliverLaterIfUnsent() {
-        if (localRevision() > librarySettings.lastPushedRevision.first()) ProgressSyncWorker.schedule(context)
+        if (hasUnsent()) ProgressSyncWorker.schedule(context)
     }
+
+    /** Whether anything changed here since the last push reached the server. */
+    suspend fun hasUnsent(): Boolean = localRevision() > librarySettings.lastPushedRevision.first()
 
     /**
      * Newest local change across everything the manifest carries. Compared against the last pushed
@@ -216,11 +230,12 @@ class HomerSyncRepository @Inject constructor(
                 remoteBody.isBlank() -> HomerIndex()
                 else -> runCatching { json.decodeFromString<HomerIndex>(remoteBody) }.getOrElse {
                     // Present but unparseable (proxy/HTML error page, corruption): do NOT treat
-                    // it as empty and overwrite it — abort this pass to avoid clobbering.
-                    Log.w(TAG, "manifest present but unparseable; skipping sync")
+                    // it as empty and overwrite it — abort this pass to avoid clobbering. As a
+                    // FAILURE: returning quietly made it a sync that worked, so nothing unsent was
+                    // handed on, and the delivery worker stopped asking.
                     cachedBody = null
                     cachedEtag = null
-                    return
+                    throw ManifestUnreadableException()
                 }
             }
 
@@ -481,3 +496,6 @@ internal fun HomerOverride.mergeInto(bookId: String, existing: BookOverrideEntit
             hidden = hidden,
             updatedAt = updatedAt,
         )
+
+/** The manifest is there but is not one — an HTML error page from a proxy, a damaged file. */
+private class ManifestUnreadableException : java.io.IOException("manifest present but unparseable")

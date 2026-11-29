@@ -111,6 +111,9 @@ import com.geozelot.homer.ui.theme.Parchment
 import com.geozelot.homer.ui.theme.SerifDisplay
 import com.geozelot.homer.ui.theme.Surface0
 import com.geozelot.homer.ui.theme.Surface1
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 // ── The library screen ───────────────────────────────────────────────────────
 //
@@ -315,6 +318,8 @@ fun HomeScreen(
         searching = false
     }
 
+    // Set when a result's filter chip is what a tap in the results pressed — see [endSearchOnResults].
+    val filterChipTapped = remember { AtomicBoolean(false) }
     val actions = remember(viewModel) {
         BookActions(
             onDownload = viewModel::download,
@@ -334,7 +339,10 @@ fun HomeScreen(
             onRemoveSeries = { series -> viewModel.deleteDownloads(series.books.map { it.id }) },
             onPause = viewModel::pauseDownload,
             onResume = viewModel::resumeDownload,
-            onFilter = viewModel::addFilterToken,
+            onFilter = { token ->
+                filterChipTapped.set(true)
+                viewModel.addFilterToken(token)
+            },
         )
     }
 
@@ -388,11 +396,17 @@ fun HomeScreen(
     //
     // The arrange panel keeps the old rule here too: it is not a search, there is no result to have
     // meant, and a tap on the library while it is open means "put this away".
+    //
+    // A result's filter chip — its author, its series — is the exception to keeping what was typed. It
+    // asks for everything under that name; kept beside it, the typed words narrowed the answer back
+    // down to the very results the chip was tapped on.
     val keyboard = LocalSoftwareKeyboardController.current
+    val afterTap = rememberCoroutineScope()
     val endSearchOnResults = Modifier.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             if (!searchingNow && !arrangingNow) return@awaitEachGesture
+            filterChipTapped.set(false)
             val swallow = arrangingNow
             if (swallow) down.consume()
             // How far the finger got from where it came down, to tell a tap from a scroll.
@@ -409,8 +423,10 @@ fun HomeScreen(
             when {
                 arrangingNow -> arranging = false
                 travelled > viewConfiguration.touchSlop -> keyboard?.hide()
-                else -> {
-                    viewModel.commitSearchText()
+                // After the tap has done what it was for. This pass runs before the result's own
+                // click, so whether that click was a filter chip is only known once it has.
+                else -> afterTap.launch {
+                    if (!filterChipTapped.getAndSet(false)) viewModel.commitSearchText()
                     viewModel.setSearchQuery("")
                     searching = false
                 }
@@ -518,15 +534,33 @@ fun HomeScreen(
     } else {
         Modifier.pointerInput(gridState, fold, foldTravelPx, pullTravelPx) {
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                // A finger takes the panel from wherever an animation had it.
-                foldMotion.stop()
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                // One finger moves the panel: the first one down, or whichever is still down once it
+                // lifts. Summed over every finger, a second one doubled the movement.
+                var tracked = down.id
+                // Nothing moves until the finger has travelled further than a tap ever does. Every
+                // fraction of a pixel counted, and the drift of a finger tapping a cover left the
+                // panel at 0.998 — drawn open, but with covers that no longer answered a tap and
+                // menus that no longer opened, and it was saved that way.
+                var moving = false
+                var travelled = 0f
                 var lastDy = 0f
                 var pressed = true
                 while (pressed) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val dy = event.changes.fold(0f) { sum, change -> sum + change.positionChange().y }
-                    if (dy != 0f) {
+                    val change = event.changes.firstOrNull { it.id == tracked && it.pressed }
+                        ?: event.changes.firstOrNull { it.pressed }?.also { tracked = it.id }
+                    val dy = change?.positionChange()?.y ?: 0f
+                    if (!moving && dy != 0f) {
+                        travelled += dy
+                        if (abs(travelled) > viewConfiguration.touchSlop) {
+                            moving = true
+                            // A finger takes the panel from wherever an animation had it — once it is
+                            // moving. A tap mid-animation used to stop it, and leave it there.
+                            foldMotion.stop()
+                        }
+                    }
+                    if (moving && dy != 0f) {
                         // `canScrollBackward` rather than the first-item index and offset: it is the
                         // question being asked, answered by the state itself.
                         fold.onScroll(

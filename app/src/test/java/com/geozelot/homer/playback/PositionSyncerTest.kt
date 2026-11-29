@@ -191,17 +191,36 @@ class PositionSyncerTest {
         assertEquals(listOf("export", "sync(forced)", "export", "sync(forced)"), h.events)
     }
 
+    // ── an unchanged position is no news ─────────────────────────────────────────────────────
+
     @Test
-    fun `pull reconciles without forcing`() = runTest {
+    fun `a position taken over from elsewhere is not saved again as this device's own`() = runTest {
+        // The paused device going to the background: its player still stands where another device's
+        // position put it, or where the book was loaded. Saving that stamped it "now", and the
+        // newest stamp wins — over the place the other device has listened on to since.
         val h = Harness(this)
-        h.syncer.pull()
-        assertEquals(listOf("sync"), h.events)
+        h.syncer.adopt(PositionSnapshot("book", "book/ch02.mp3", 42_000L))
+        h.background()
+        advanceUntilIdle()
+        assertTrue(h.dao.upserts.isEmpty())
     }
 
     @Test
-    fun `a forced pull skips the quiet period`() = runTest {
+    fun `a position that moved here is saved`() = runTest {
         val h = Harness(this)
-        h.syncer.pull(force = true)
-        assertEquals(listOf("sync(forced)"), h.events)
+        h.syncer.adopt(PositionSnapshot("book", "book/ch02.mp3", 12_000L))
+        h.syncer.save()
+        advanceUntilIdle()
+        assertEquals(42_000L, h.dao.upserts.single().positionMs)
+    }
+
+    @Test
+    fun `the same place saved twice is written once`() = runTest {
+        val h = Harness(this)
+        h.syncer.save()
+        advanceUntilIdle()
+        h.syncer.save()
+        advanceUntilIdle()
+        assertEquals(1, h.dao.upserts.size)
     }
 }

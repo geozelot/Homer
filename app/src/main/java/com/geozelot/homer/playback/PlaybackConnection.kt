@@ -3,7 +3,6 @@ package com.geozelot.homer.playback
 import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
-import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
@@ -50,7 +49,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.abs
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -141,6 +139,7 @@ class PlaybackConnection @Inject constructor(
     private val libraryIndex: LibraryIndexRepository,
     private val localMirror: LocalMirror,
     private val sleepNotifier: SleepTimerNotifier,
+    private val resumePull: ResumePull,
 ) {
     // A handler so an unhandled error in a fire-and-forget launch (e.g. a DAO write hitting a
     // constraint after a concurrent scan pruned the row) is logged, not propagated to the
@@ -266,14 +265,19 @@ class PlaybackConnection @Inject constructor(
     )
     private val downloadReloadWatcher = DownloadReloadWatcher(scope, downloadDao)
 
-    /** When the user last paused, on the elapsed-realtime clock; 0 until they have. */
-    private var pausedAtMs = 0L
-
-    /** A resume waiting on a pull from the other devices; a second tap meanwhile is ignored. */
+    /** A resume waiting on a pull from the other devices; a second tap meanwhile plays at once. */
     private var resumeJob: Job? = null
 
     /** Books a sync moved to a newer position from another device, not yet applied to the player. */
     private val movedElsewhere = mutableSetOf<String>()
+
+    /**
+     * One application of [movedElsewhere] at a time. A pull's own apply and the one its broadcast
+     * triggers ran side by side: one took the book off the list and was still reading its row, the
+     * other found nothing on the list and pressed Play — and by the time the read came back the book
+     * was playing, and the seek was dropped.
+     */
+    private val applyLock = Mutex()
 
     init {
         // Coming back to Homer is when another device's position is most likely waiting. Nothing
@@ -349,10 +353,7 @@ class PlaybackConnection @Inject constructor(
             // end of the book still counts: playback stops there with the intent unchanged.
             val paused = events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) && !player.playWhenReady
             val ended = events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && player.playbackState == Player.STATE_ENDED
-            if (paused || ended) {
-                pausedAtMs = SystemClock.elapsedRealtime()
-                positionSyncer.flush(force = true)
-            }
+            if (paused || ended) positionSyncer.flush(force = true)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -452,38 +453,47 @@ class PlaybackConnection @Inject constructor(
      * Pulls the other devices' positions and moves the loaded book to a newer one, if it is paused.
      *
      * Bounded, because it can stand between the user and Play: a server that does not answer costs
-     * [timeoutMs] at most, and then playback goes ahead from where it was.
+     * [timeoutMs] at most, and then playback goes ahead from where it was. Only the wait is bounded
+     * — see [ResumePull.pullAndWait] for why that is the only thing that can be.
      */
-    private suspend fun pullAndApply(reason: String, timeoutMs: Long = RESUME_SYNC_TIMEOUT_MS) {
-        withTimeoutOrNull(timeoutMs) { positionSyncer.pull(force = true) }
+    private suspend fun pullAndApply(reason: String, timeoutMs: Long = RESUME_SYNC_TIMEOUT_MS, force: Boolean = true) {
+        resumePull.pullAndWait(force, timeoutMs)
         applyPositionFromElsewhere(reason)
     }
 
     /**
      * Moves the loaded book to the position another device saved, when a sync brought one.
      *
-     * Only while paused. Under an active listen the user's own position is the newer one and its
-     * next save will say so — the other device's is then old news, and is dropped. Never mid-switch.
+     * Only while not listening. Under an active listen the user's own position is the newer one and
+     * its next save will say so — the other device's is then old news, and is dropped. A player
+     * stopped by an error or at the end of the book is not listening, whatever `playWhenReady` says.
+     * Never mid-switch.
      */
-    private suspend fun applyPositionFromElsewhere(reason: String) {
-        val bookId = currentBookId ?: return
-        if (bookId !in movedElsewhere) return
-        val c = controller ?: return
-        if (loading || c.mediaItemCount == 0) return
+    private suspend fun applyPositionFromElsewhere(reason: String) = applyLock.withLock {
+        val bookId = currentBookId ?: return@withLock
+        if (bookId !in movedElsewhere) return@withLock
+        val c = controller ?: return@withLock
+        // Left on the list: the switch or the connection finishing is not the position being old news.
+        if (loading || c.mediaItemCount == 0) return@withLock
+        if (c.isListening()) {
+            movedElsewhere.remove(bookId)
+            return@withLock
+        }
+        val stored = playbackStateDao.findByBookId(bookId)
+        // The book may have changed while the read was suspended; this one is then still owed.
+        if (currentBookId != bookId || loading) return@withLock
         movedElsewhere.remove(bookId)
-        if (c.playWhenReady) return
-        val stored = playbackStateDao.findByBookId(bookId) ?: return
-        // The book may have changed while the read was suspended.
-        if (currentBookId != bookId || c.playWhenReady) return
-        val index = (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == stored.currentMediaId } ?: return
-        if (index == c.currentMediaItemIndex && abs(c.currentPosition - stored.positionMs) < APPLY_TOLERANCE_MS) return
+        if (stored == null || c.isListening()) return@withLock
+        if (!c.seekToSaved(stored.currentMediaId, stored.positionMs)) return@withLock
         Log.i(TAG, "$reason: moving '$bookId' to where another device left it")
-        c.seekTo(index, stored.positionMs)
+        positionSyncer.adopt(PositionSnapshot(bookId, stored.currentMediaId, stored.positionMs))
         pushState()
     }
 
     /** Loads a book and resumes from its saved position (or the start if none). */
     fun playBook(bookId: String) {
+        // A Play still waiting to ask the other devices was for the book being left.
+        if (bookId != currentBookId) cancelPendingResume()
         scope.launch {
             switchMutex.withLock {
                 val c = try {
@@ -497,8 +507,14 @@ class PlaybackConnection @Inject constructor(
                 }
                 // Reopening the already-loaded book: just refresh cross-device positions/bookmarks
                 // (so they reflect other devices) and leave its queue + play state untouched.
+                //
+                // Outside the lock, and not forced: this runs on every way back to the player,
+                // turning the phone included, and a forced round trip under the switch lock each
+                // time held up whatever book was opened next for as long as the server took. The
+                // throttle skips it when a sync looked moments ago; coming back to Homer, the moment
+                // a newer position is likeliest, has its own forced pull.
                 if (currentBookId == bookId && c.mediaItemCount > 0) {
-                    pullAndApply("reopen")
+                    scope.launch { pullAndApply("reopen", force = false) }
                     return@withLock
                 }
 
@@ -533,6 +549,7 @@ class PlaybackConnection @Inject constructor(
                     // and a play tap would resume IT for a few seconds. Not prepared/played.
                     c.setMediaItems(playlist.items)
                     c.seekTo(startIndex, savedPos)
+                    playlist.items.getOrNull(startIndex)?.mediaId?.let { positionSyncer.adopt(PositionSnapshot(bookId, it, savedPos)) }
                     _state.value = PlaybackUiState(
                         isConnected = true,
                         bookId = bookId,
@@ -569,13 +586,16 @@ class PlaybackConnection @Inject constructor(
                 // In the background, pull a possibly-newer cross-device position and apply it — but
                 // only if the user hasn't started playing yet, so it never yanks an active listen.
                 scope.launch {
-                    withTimeoutOrNull(RESUME_SYNC_TIMEOUT_MS) { positionSyncer.pull() }
+                    resumePull.pullAndWait(force = false, RESUME_SYNC_TIMEOUT_MS)
                     if (currentBookId != bookId) return@launch
                     val resumed = playbackStateDao.findByBookId(bookId) ?: return@launch
                     val cc = controller ?: return@launch
                     if (cc.playbackState == Player.STATE_IDLE && !cc.isPlaying) {
                         val index = playlist.items.indexOfFirst { it.mediaId == resumed.currentMediaId }
                         cc.seekTo(if (index >= 0) index else 0, resumed.positionMs)
+                        playlist.items.getOrNull(index.coerceAtLeast(0))?.mediaId?.let {
+                            positionSyncer.adopt(PositionSnapshot(bookId, it, resumed.positionMs))
+                        }
                         pushState()
                     }
                 }
@@ -622,10 +642,14 @@ class PlaybackConnection @Inject constructor(
      * [positionSnapshot] returns null, so [PositionSyncer] stops writing positions for a book the
      * database is about to forget.
      *
-     * On this class's own scope, not the caller's — sign-out tears down the screen that asked.
+     * On this class's own scope, not the caller's — sign-out tears down the screen that asked. The
+     * job is returned so sign-out can wait for it: the last position is written on the way out, and
+     * written after the library is cleared it would be a row for a book nobody has — carried into
+     * the next account's progress by its first sync.
      */
-    fun stop() {
-        scope.launch {
+    fun stop(): Job {
+        cancelPendingResume()
+        return scope.launch {
             switchMutex.withLock {
                 cancelFade()
                 sleepTimer.cancel()
@@ -666,17 +690,32 @@ class PlaybackConnection @Inject constructor(
             pendingPlay = true
             return
         }
-        if (resumeJob?.isActive == true) return
+        // Pressed again while asking: play now. The answer is a few seconds at most, but a second
+        // press says the wait is already too long.
+        if (resumeJob?.isActive == true) {
+            cancelPendingResume()
+            startPlayback()
+            return
+        }
         // Back after a while: ask the other devices first, so a book continued elsewhere resumes
         // there instead of here — and its old position here never gets saved over the newer one.
-        if (pausedAtMs != 0L && SystemClock.elapsedRealtime() - pausedAtMs >= RESUME_PULL_AFTER_MS) {
+        if (resumePull.due()) {
+            val pressedFor = currentBookId
             resumeJob = scope.launch {
-                pullAndApply("resume", RESUME_PULL_TIMEOUT_MS)
+                pullAndApply("resume", ResumePull.WAIT_MS)
+                // Only for the book it was pressed for, and not into a switch: the press was not for
+                // whatever has been opened since, and a book opened is not a book started.
+                if (currentBookId != pressedFor || loading) return@launch
                 startPlayback()
             }
             return
         }
         startPlayback()
+    }
+
+    private fun cancelPendingResume() {
+        resumeJob?.cancel()
+        resumeJob = null
     }
 
     private fun startPlayback() {
@@ -1288,15 +1327,6 @@ class PlaybackConnection @Inject constructor(
             else -> "reason$reason"
         }
         const val RESUME_SYNC_TIMEOUT_MS = 5_000L
-
-        /** A pause longer than this is worth a pull before resuming. */
-        const val RESUME_PULL_AFTER_MS = 60_000L
-
-        /** The longest Play waits on that pull: the user pressed it, and the sound is owed. */
-        const val RESUME_PULL_TIMEOUT_MS = 3_000L
-
-        /** A position this close to the player's own is the same position. */
-        const val APPLY_TOLERANCE_MS = 2_000L
         const val CONTROLLER_CONNECT_TIMEOUT_MS = 10_000L
 
         /** Scrubber cadence while playing — the UI only shows whole seconds. */

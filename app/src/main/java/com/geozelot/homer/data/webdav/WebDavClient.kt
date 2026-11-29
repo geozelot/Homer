@@ -6,7 +6,6 @@ import com.geozelot.homer.data.auth.NextcloudCredentials
 import com.geozelot.homer.data.auth.WebDavKind
 import com.geozelot.homer.data.runCatchingUnlessCancelled
 import com.geozelot.homer.di.Authed
-import java.io.IOException
 import java.net.URI
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -48,8 +47,8 @@ class WebDavClient @Inject constructor(
                 .build()
 
             client.newCall(request).execute().use { response ->
-                if (response.code == 401) throw IOException("Unauthorized (401) — app password may be revoked")
-                if (response.code != 207) throw IOException("PROPFIND failed: HTTP ${response.code}")
+                if (response.code == 401) throw HttpStatusException(401, "Unauthorized (401) — app password may be revoked")
+                if (response.code != 207) throw HttpStatusException(response.code, "PROPFIND failed: HTTP ${response.code}")
                 val stream = response.body.byteStream()
                 parseMultistatus(stream, credentials)
             }
@@ -94,7 +93,7 @@ class WebDavClient @Inject constructor(
                 response.code == 304 -> DavRead.NotModified
                 response.code == 404 -> DavRead.Absent
                 response.isSuccessful -> DavRead.Body(response.body.string(), response.header("ETag"))
-                else -> throw IOException("GET failed: HTTP ${response.code}")
+                else -> throw HttpStatusException(response.code, "GET failed: HTTP ${response.code}")
             }
         }
     }
@@ -134,7 +133,7 @@ class WebDavClient @Inject constructor(
                 when {
                     response.code == 412 -> throw PreconditionFailedException()
                     response.isSuccessful -> response.header("ETag")
-                    else -> throw IOException("PUT failed: HTTP ${response.code}")
+                    else -> throw HttpStatusException(response.code, "PUT failed: HTTP ${response.code}")
                 }
             }
         }
@@ -186,7 +185,7 @@ class WebDavClient @Inject constructor(
             when {
                 response.code == 404 -> null
                 response.isSuccessful -> response.body.bytes()
-                else -> throw IOException("GET failed: HTTP ${response.code}")
+                else -> throw HttpStatusException(response.code, "GET failed: HTTP ${response.code}")
             }
         }
     }
@@ -201,7 +200,7 @@ class WebDavClient @Inject constructor(
         val body = bytes.toRequestBody(contentType.toMediaType())
         val request = Request.Builder().url(urlFor(credentials, relativePath)).put(body).build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("PUT failed: HTTP ${response.code}")
+            if (!response.isSuccessful) throw HttpStatusException(response.code, "PUT failed: HTTP ${response.code}")
         }
     }
 
@@ -238,7 +237,7 @@ class WebDavClient @Inject constructor(
         client.newCall(builder.build()).execute().use { response ->
             // 201 = created, 405 = already exists; both are fine.
             if (response.code != 201 && response.code != 405) {
-                throw IOException("MKCOL failed: HTTP ${response.code}")
+                throw HttpStatusException(response.code, "MKCOL failed: HTTP ${response.code}")
             }
         }
     }

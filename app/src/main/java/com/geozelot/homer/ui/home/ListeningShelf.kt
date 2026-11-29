@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -181,7 +182,14 @@ private fun ListeningCard(
                 fraction = book.progress ?: 0f,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             )
-            Column(modifier = Modifier.unrolling(fraction)) {
+            // Folded, the text is still composed — rolled up to nothing, faded out — and the folded
+            // panel is one button that reads out everything inside it. A screen reader announced
+            // each book's title twice and its time left, none of it on screen. Hidden is hidden.
+            Column(
+                modifier = Modifier
+                    .unrolling(fraction)
+                    .then(if (expanded) Modifier else Modifier.clearAndSetSemantics { }),
+            ) {
                 Text(
                     book.title,
                     color = Parchment,

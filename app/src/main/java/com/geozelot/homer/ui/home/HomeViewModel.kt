@@ -392,8 +392,15 @@ class HomeViewModel @Inject constructor(
     serverAnswers: ServerAnswers,
 ) : ViewModel() {
 
-    /** Non-null while the server keeps failing requests — the upkeep rows say so instead of counting. */
-    val serverTrouble: StateFlow<ServerAnswers.Trouble?> = serverAnswers.trouble
+    /**
+     * Non-null while the library's server keeps failing requests — the upkeep rows say so instead of
+     * counting. The library's, not any: progress can sync to a different server, and that one being
+     * down holds back no library work.
+     */
+    val serverTrouble: StateFlow<ServerAnswers.Trouble?> =
+        combine(serverAnswers.troubles, authRepository.credentials) { troubles, library ->
+            library?.serverUrl?.let(ServerAnswers::serverOf)?.let(troubles::get)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val account: StateFlow<NextcloudCredentials?> = authRepository.credentials
 
@@ -1414,8 +1421,7 @@ class HomeViewModel @Inject constructor(
     fun logout() {
         // Before the library goes: the queue points at books that are about to stop existing, and
         // a downloaded one would otherwise keep playing out of a library the user just left.
-        connection.stop()
-        signOut()
+        signOut(after = connection.stop())
     }
 
     private companion object {

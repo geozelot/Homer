@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.math.abs
 
 /** Where playback currently is, for persistence — supplied by the host on demand. */
 data class PositionSnapshot(val bookId: String, val mediaId: String, val positionMs: Long)
@@ -46,6 +47,13 @@ class PositionSyncer(
     /** Serialises pushes, so an overlapping flush queues behind one instead of aborting it. */
     private val pushLock = Mutex()
 
+    /**
+     * Where the loaded book last stood by this device's own account: what it last saved, or the
+     * position it was last put at by something other than listening here — see [adopt].
+     */
+    @Volatile
+    private var baseline: PositionSnapshot? = null
+
     init {
         // Backgrounding (and app close) is the most important push of all — it's what lets another
         // device pick up where this one left off. Always forced.
@@ -53,13 +61,17 @@ class PositionSyncer(
     }
 
     /**
-     * Reconciles with the manifest (pull + merge + push). Suspends until done.
+     * The player was just put at [at] by something other than listening on this device: the book
+     * loaded at its saved place, or moved to where another device left it.
      *
-     * [force] skips the quiet-period throttle. Set it where a position from another device is about
-     * to matter — Homer coming back to the foreground, a paused book about to resume — because the
-     * throttle's "looked a minute ago" is exactly the window in which the other device moved on.
+     * Saving that place again is no news, and must not be stamped as news. Every save is stamped
+     * with the time it is written, and the newest stamp wins everywhere — so a paused device saving
+     * its unchanged position on the way to the background claimed it as the latest word, and the
+     * place another device had listened on to since was overwritten with this one's old one.
      */
-    suspend fun pull(force: Boolean = false) = syncManifest(force)
+    fun adopt(at: PositionSnapshot) {
+        baseline = at
+    }
 
     /** Persists the current position to Room, awaiting the write (for use before a swap). */
     suspend fun persist() = saveNow()
@@ -103,6 +115,15 @@ class PositionSyncer(
 
     private suspend fun saveNow() {
         val s = snapshot() ?: return
+        // Only a position that moved here is written. With nothing to go on in memory — the first
+        // save of a book in this process — the stored row stands in for it.
+        val base = baseline?.takeIf { it.bookId == s.bookId }
+            ?: playbackStateDao.findByBookId(s.bookId)?.let { PositionSnapshot(it.bookId, it.currentMediaId, it.positionMs) }
+        if (base != null && base.mediaId == s.mediaId && abs(base.positionMs - s.positionMs) < UNCHANGED_WITHIN_MS) {
+            baseline = base
+            return
+        }
+        baseline = s
         playbackStateDao.upsert(
             PlaybackStateEntity(
                 bookId = s.bookId,
@@ -115,5 +136,8 @@ class PositionSyncer(
 
     companion object {
         const val SYNC_DEBOUNCE_MS = 1_000L
+
+        /** A position within this of the last one is the same place — a pause, not a listen. */
+        const val UNCHANGED_WITHIN_MS = 1_000L
     }
 }

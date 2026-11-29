@@ -84,7 +84,7 @@ class DurationEnricher @Inject constructor(
         /** The connection dropped; a later pass resumes where this one stopped. */
         OFFLINE,
 
-        /** The server kept failing ([ServerAnswers.trouble]); nothing more was asked of it. */
+        /** The server kept failing ([ServerAnswers.troubles]); nothing more was asked of it. */
         SERVER_TROUBLE,
     }
 
@@ -113,7 +113,13 @@ class DurationEnricher @Inject constructor(
         // Files as well as books. A "book" here can be a 1020-file complete edition, so book-level
         // progress alone sat on "1 of 226" for the whole of it — which reads as a hang, and was
         // reported as one. Books alone say how much is left; files say that something is moving.
-        val fileTotal = audioFileDao.countUnmeasured()
+        //
+        // The files of THESE books. Counted across the whole table, the total took in every file
+        // the caller left out — the books in ignored folders — so the count never reached it, and
+        // the "reading tags" line that follows the last file never showed.
+        val wanted = bookIds.toHashSet()
+        val fileTotal = audioFileDao.bookIdsOfUnmeasuredFiles().count { it in wanted }
+        val server = credentialStore.awaitCredentials()?.serverUrl
         // Atomic: measure() runs a book's files concurrently, so this is incremented from several
         // coroutines and a plain var would quietly lose counts.
         val filesDone = AtomicInteger(0)
@@ -134,7 +140,7 @@ class DurationEnricher @Inject constructor(
                 Log.i(TAG, "measureAll: offline after $index/${bookIds.size} books, stopping")
                 return MeasureOutcome.OFFLINE
             }
-            if (serverAnswers.trouble.value != null) {
+            if (server != null && !serverAnswers.worthAsking(server)) {
                 Log.i(TAG, "measureAll: the server is failing; stopping after $index/${bookIds.size} books")
                 return MeasureOutcome.SERVER_TROUBLE
             }
@@ -218,22 +224,24 @@ class DurationEnricher @Inject constructor(
                         slots.withPermit {
                             ensureActive()
                             val localUri = local[file.relativePath]
+                            val url = localUri?.toString()
+                                ?: webDavClient.urlFor(credentials, libraryRoot, file.relativePath).toString()
                             // Connectivity can drop part-way through. Every further probe would
                             // only wait out its timeout and be discarded, so stop claiming files
                             // and let a later pass resume — unless this one is on the device, in
                             // which case the network was never in the path at all.
-                            if (localUri == null && !serverUsable()) return@withPermit
-                            val url = localUri?.toString()
-                                ?: webDavClient.urlFor(credentials, libraryRoot, file.relativePath).toString()
+                            if (localUri == null && !serverUsable(url)) return@withPermit
                             val measured = measureFile(url, file.sizeBytes, probeSlot, state)
 
-                            if (measured != null) {
-                                audioFileDao.updateDuration(file.relativePath, measured)
-                            } else if (localUri != null || serverAnswers.answeredOk(url)) {
-                                // Only a negative answer we can trust: the file was here on the
-                                // device, or the server delivered it and it still held no length.
+                            if (measured.durationMs != null) {
+                                audioFileDao.updateDuration(file.relativePath, measured.durationMs)
+                            } else if (measured.fileRead || (localUri == null && serverAnswers.answeredGone(url))) {
+                                // Only a negative answer we can trust: the file was read and still
+                                // held no length, or the server says it is not there to read.
                                 // "Online" used to be enough, and a server answering HTTP 500 is
                                 // online — so its errors were recorded as files without a length.
+                                // So was a read that broke off after the server had said 200, which
+                                // is why the reader's own word is asked and not the status code.
                                 audioFileDao.markDurationAttempted(file.relativePath)
                             }
                             state.fileDone(bookId)
@@ -248,10 +256,10 @@ class DurationEnricher @Inject constructor(
             var firstProbe: DurationExtractor.Probe? = state.firstProbe
             // null when the book already had its tags and no read was needed at all.
             var tagsSource: String? = null
-            // Where the tags were read from, so an empty answer can be checked against what the
-            // server actually said before it is recorded as "this book has none".
-            var tagUrl: String? = null
-            var tagLocal = false
+            // Whether a tag read ran here, and whether it got to read the file — so an empty answer
+            // is only recorded as "this book has none" when the file was actually looked at.
+            var tagReadRan = false
+            var tagsRead = false
             // Set when the read was wanted but not attempted, because the server is failing.
             var tagReadSkipped = false
             val fromHeader = state.fromHeader
@@ -270,19 +278,21 @@ class DurationEnricher @Inject constructor(
                 (needsChapters && firstProbe == null)
             ) {
                 val tagFile = files.firstOrNull()
-                if (tagFile != null && local[tagFile.relativePath] == null && !serverUsable()) tagReadSkipped = true
-                tagFile?.takeUnless { tagReadSkipped }?.let { first ->
+                val tagLocal = tagFile?.let { local[it.relativePath] }
+                val url = tagFile?.let {
+                    tagLocal?.toString() ?: webDavClient.urlFor(credentials, libraryRoot, it.relativePath).toString()
+                }
+                if (url != null && tagLocal == null && !serverUsable(url)) tagReadSkipped = true
+                if (url != null && !tagReadSkipped) {
                     coroutineContext.ensureActive()
-                    tagLocal = local[first.relativePath] != null
-                    val url = local[first.relativePath]?.toString()
-                        ?: webDavClient.urlFor(credentials, libraryRoot, first.relativePath).toString()
-                    tagUrl = url
+                    tagReadRan = true
                     val fromHeaderTag = audioHeaderTags.read(url)
                     if (fromHeaderTag != null) {
                         tagsSource = "header"
                         // An empty result is an answer: the tag was walked in full and holds no
                         // genre and no chapters. Id3Tags returns null rather than empty whenever
                         // it could not see the whole tag, so this can never invent an absence.
+                        tagsRead = true
                         if (genre == null) genre = fromHeaderTag.genre
                         if (language == null) language = fromHeaderTag.language
                         if (firstProbe == null) firstProbe = fromHeaderTag
@@ -294,6 +304,7 @@ class DurationEnricher @Inject constructor(
                             ?: durationExtractor.probe(url).also {
                                 Log.i(TAG, "book $bookId: tags needed the full probe")
                             }
+                        tagsRead = probe.readOk
                         if (genre == null) genre = probe.genre
                         if (language == null) language = probe.language
                         if (firstProbe == null) firstProbe = probe
@@ -302,20 +313,15 @@ class DurationEnricher @Inject constructor(
             }
             if (needsGenre && genre != null) bookDao.updateGenre(bookId, genre)
             if (needsLanguage && language != null) bookDao.updateLanguage(bookId, language)
-            // Whether an empty answer about this book's tags can be believed: the first file was read
-            // here on the device, or the server delivered it. Not merely "online" — see [ServerAnswers].
+            // Whether an empty answer about this book's tags can be believed: the file it came from
+            // was actually read. Not merely "online", and not merely "the server said 200" — see
+            // [DurationExtractor.Probe.readOk].
             //
-            // When no tag read ran, the answers came from the duration probes of the first file, so
-            // that file's own answer is the one to check.
-            val firstFile = files.firstOrNull()
-            val readFrom = tagUrl
+            // When no tag read ran, the answers came from a full duration probe, which is only kept
+            // as the book's probe when it read the file (see [BookMeasureState.recordFullProbe]).
             val tagsTrusted = !tagReadSkipped && when {
-                readFrom != null -> tagLocal || serverAnswers.answeredOk(readFrom)
-                firstFile == null -> true
-                local[firstFile.relativePath] != null -> true
-                else -> serverAnswers.answeredOk(
-                    webDavClient.urlFor(credentials, libraryRoot, firstFile.relativePath).toString(),
-                )
+                tagReadRan -> tagsRead
+                else -> firstProbe?.readOk ?: true
             }
 
             // No genre in the tags: settle it so the next open doesn't stream this book's first file
@@ -381,7 +387,7 @@ class DurationEnricher @Inject constructor(
      * Whether reading from the server is worth trying: the phone is online and the server is not in
      * the middle of failing every request.
      */
-    private fun serverUsable(): Boolean = networkMonitor.isOnline() && serverAnswers.trouble.value == null
+    private fun serverUsable(url: String): Boolean = networkMonitor.isOnline() && serverAnswers.worthAsking(url)
 
     /**
      * The shared tallies for one book's concurrent measure pass.
@@ -419,6 +425,10 @@ class DurationEnricher @Inject constructor(
          */
         fun recordFullProbe(probe: DurationExtractor.Probe) = synchronized(lock) {
             if (probe.durationMs != null) full++
+            // Only a probe that read its file speaks for the book. A failed one used to be kept as
+            // the book's probe all the same — empty — and then stood in for the tag read that would
+            // have found the chapters, which settled the book as having none.
+            if (!probe.readOk) return@synchronized
             if (genreValue == null) genreValue = probe.genre
             if (languageValue == null) languageValue = probe.language
             if (firstProbeValue == null) firstProbeValue = probe
@@ -440,7 +450,13 @@ class DurationEnricher @Inject constructor(
     }
 
     /**
-     * One file, cheapest tier first. Returns its duration, or null if no tier could read it.
+     * What measuring one file came to: its duration, or none — and in that case, whether the file
+     * was read and holds none ([fileRead]), or could not be read and is worth asking about again.
+     */
+    private data class FileMeasure(val durationMs: Long?, val fileRead: Boolean)
+
+    /**
+     * One file, cheapest tier first.
      *
      * [probeSlot] serialises the two ExoPlayer tiers; see the comment at its construction.
      */
@@ -449,12 +465,12 @@ class DurationEnricher @Inject constructor(
         sizeBytes: Long,
         probeSlot: Semaphore,
         state: BookMeasureState,
-    ): Long? {
+    ): FileMeasure {
         // Cheapest first, and concurrent: the duration is a few bytes of container header, so
         // read those rather than streaming the file until a player works it out.
         audioHeaderDuration.durationMs(url, sizeBytes)?.let {
             state.recordHeader()
-            return it
+            return FileMeasure(it, fileRead = true)
         }
 
         return probeSlot.withPermit {
@@ -466,7 +482,7 @@ class DurationEnricher @Inject constructor(
                 if (fast != null) {
                     fastProbes.onFastSuccess()
                     state.recordFastProbe()
-                    return@withPermit fast
+                    return@withPermit FileMeasure(fast, fileRead = true)
                 }
             }
             // The FULL probe is the authority. Nothing is ever recorded as unmeasurable on the
@@ -480,7 +496,7 @@ class DurationEnricher @Inject constructor(
                 fastProbes.onFullProbeRescue() ->
                     Log.i(TAG, "decoder-free probes aren't working here; using the full probe from now on")
             }
-            full.durationMs
+            FileMeasure(full.durationMs, fileRead = full.readOk)
         }
     }
 

@@ -36,7 +36,23 @@ class ProgressSyncWorker @AssistedInject constructor(
     override suspend fun doWork(): Result = when (homerSync.sync(force = true)) {
         HomerSyncRepository.SyncOutcome.OFFLINE,
         HomerSyncRepository.SyncOutcome.FAILED,
-        -> Result.retry()
+        -> if (runAttemptCount + 1 >= MAX_ATTEMPTS) {
+            // Given up for now, not for good: the next pause, backgrounding or app start pushes
+            // again, and queues a fresh delivery if that cannot go through either. Retrying on to
+            // WorkManager's own ceiling held a delivery five hours between attempts — and while it
+            // waited there, every new request to deliver was dropped in its favour.
+            Result.failure()
+        } else {
+            Result.retry()
+        }
+
+        // Signed out of, or locked out of, the server: asking again cannot help.
+        HomerSyncRepository.SyncOutcome.REFUSED -> Result.failure()
+
+        // A position saved while this was syncing is still unsent, and its own request to deliver
+        // was dropped — this one was running, and `KEEP` keeps the one that runs. So go round again.
+        HomerSyncRepository.SyncOutcome.SYNCED ->
+            if (homerSync.hasUnsent() && runAttemptCount + 1 < MAX_ATTEMPTS) Result.retry() else Result.success()
 
         else -> Result.success()
     }
@@ -55,5 +71,8 @@ class ProgressSyncWorker @AssistedInject constructor(
 
         /** WorkManager's floor is 10 s; half a minute first, then doubling, for a server that is down. */
         private const val BACKOFF_SECONDS = 30L
+
+        /** Seven tries: the last one about half an hour after the first, then wait to be asked again. */
+        private const val MAX_ATTEMPTS = 7
     }
 }

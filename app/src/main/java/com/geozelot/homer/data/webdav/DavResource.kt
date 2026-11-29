@@ -38,3 +38,9 @@ class NotAuthenticatedException : IllegalStateException("No Nextcloud account co
 
 /** Thrown by a conditional PUT (If-Match) when the server's ETag no longer matches. */
 class PreconditionFailedException : java.io.IOException("ETag precondition failed")
+
+/**
+ * A request the server answered with a status the caller cannot use. Carries the status, so a caller
+ * can tell a refusal — 401, 403: asking again changes nothing — from a server error worth retrying.
+ */
+class HttpStatusException(val code: Int, message: String) : java.io.IOException(message)

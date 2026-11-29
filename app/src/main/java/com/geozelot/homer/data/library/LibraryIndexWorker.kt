@@ -52,7 +52,7 @@ class LibraryIndexWorker @AssistedInject constructor(
         var failed = false
         while (true) {
             val request = passes.next() ?: break
-            try {
+            val held = try {
                 runPass(request)
             } catch (e: CancellationException) {
                 // Stopped, not finished. The token stays, so the pass resumes on the next run —
@@ -64,6 +64,14 @@ class LibraryIndexWorker @AssistedInject constructor(
                 // again, and the log says what happened.
                 Log.w(TAG, "${request.pass} pass failed", e)
                 failed = true
+                false
+            }
+            if (held) {
+                // Its token stays, so the pass picks up where it stopped, and WorkManager's backoff
+                // decides when to ask the server again. Dropped, it waited for somebody to ask for
+                // it — and a pass stopped by a server that recovered a minute later never ran.
+                Log.i(TAG, "${request.pass} pass held until the server answers again")
+                return Result.retry()
             }
             passes.done(request)
         }
@@ -77,8 +85,11 @@ class LibraryIndexWorker @AssistedInject constructor(
      * publishing the facets it could have changed, because the alternative — publishing only after
      * a crawl — meant an hour-long duration sweep shared nothing until something later triggered a
      * scan.
+     *
+     * Returns true when the pass stopped short because the server kept failing, and wants to run
+     * again later rather than be dropped.
      */
-    private suspend fun runPass(request: PassRequest) {
+    private suspend fun runPass(request: PassRequest): Boolean {
         // Asked again here, not only where the pass was requested. A token is durable: one queued
         // before a library was adopted survives the adoption, and the library adopted may be one
         // this device is only a reader of. Refusing at the point of request and not at the point of
@@ -91,9 +102,10 @@ class LibraryIndexWorker @AssistedInject constructor(
                     "dropping the queued ${request.pass} pass: ${standing.role}" +
                         (standing.restriction?.let { " ($it)" } ?: ""),
                 )
-                return
+                return false
             }
         }
+        var held = false
         when (request.pass) {
             IndexPass.BOOKS -> {
                 report(request.pass)
@@ -146,7 +158,7 @@ class LibraryIndexWorker @AssistedInject constructor(
                 val readerOnly = !maintenance.maintainsNow()
                 if (readerOnly && request.deep) {
                     Log.i(TAG, "skipping deep artwork pass: this device reads an index it cannot write")
-                    return
+                    return false
                 }
                 if (request.deep) libraryRepository.resetCoverArt()
                 // Nothing to fetch: finish without ever showing a notification.
@@ -169,7 +181,7 @@ class LibraryIndexWorker @AssistedInject constructor(
                             "no covers to fetch: every book without art has already been probed"
                         },
                     )
-                    return
+                    return false
                 }
                 Log.i(TAG, "fetching covers for $pending book(s)${if (readerOnly) " (shared cache only)" else ""}")
                 report(request.pass)
@@ -238,11 +250,14 @@ class LibraryIndexWorker @AssistedInject constructor(
                     DurationEnricher.MeasureOutcome.SERVER_TROUBLE -> Log.i(TAG, "lengths pass stopped: the server is failing")
                 }
                 // A server that is failing would only fail the publish too.
-                if (outcome != DurationEnricher.MeasureOutcome.SERVER_TROUBLE) {
+                if (outcome == DurationEnricher.MeasureOutcome.SERVER_TROUBLE) {
+                    held = true
+                } else {
                     publish(appContext.getString(R.string.index_notification_publishing))
                 }
             }
         }
+        return held
     }
 
     /**

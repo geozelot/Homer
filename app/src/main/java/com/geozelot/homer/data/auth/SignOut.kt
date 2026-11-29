@@ -9,8 +9,10 @@ import com.geozelot.homer.data.settings.LibrarySettings
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -54,9 +56,16 @@ class SignOut @Inject constructor(
      * Files on disk are deliberately untouched. Downloaded audio is gigabytes the user chose to
      * fetch, and a sign-out is as often a re-authentication as it is a departure — deleting it
      * would make fixing a password the most expensive thing in the app.
+     *
+     * [after] is work that has to land before the library goes — the player stopping, which writes
+     * the last position. Landing after it, that write is a row for a book the next account does not
+     * have, and that account's first sync carries it into its progress.
      */
-    operator fun invoke() {
+    operator fun invoke(after: Job? = null) {
         scope.launch {
+            // Bounded: a sign-out must happen even if the player never answers.
+            withTimeoutOrNull(AFTER_WAIT_MS) { after?.join() }
+
             // Stop the passes before anything else: a crawl in flight writes books, and it would
             // write them into the table this is about to empty.
             libraryIndexManager.cancel()
@@ -81,5 +90,6 @@ class SignOut @Inject constructor(
 
     private companion object {
         const val TAG = "HomerAuth"
+        const val AFTER_WAIT_MS = 5_000L
     }
 }

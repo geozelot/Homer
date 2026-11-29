@@ -152,6 +152,13 @@ class DurationExtractor @Inject constructor(
         /** ISO 639-1 code, already normalised; null when nothing in the file said. */
         val language: String? = null,
         val chapters: List<ChapterMark> = emptyList(),
+        /**
+         * Whether the file was actually read: the player got far enough to know what it holds, or
+         * found it malformed. False when it never got there — a failed or stalled connection, the
+         * timeout, a decoder this device could not spare. Only a read that happened makes an
+         * empty answer a fact about the file; anything else is a question for the next pass.
+         */
+        val readOk: Boolean = true,
     )
 
     // ExoPlayer must only be touched from the thread it was built on; keep one dedicated
@@ -334,7 +341,7 @@ class DurationExtractor @Inject constructor(
                             .build()
                         player = exo
 
-                        fun finish(duration: Long?) {
+                        fun finish(duration: Long?, readOk: Boolean = true) {
                             if (!settled.compareAndSet(false, true)) return
                             // ExoPlayer folds the container tags into a unified MediaMetadata by
                             // STATE_READY, so genre + embedded ID3 chapters come free from the
@@ -345,7 +352,7 @@ class DurationExtractor @Inject constructor(
                             // Named, not positional: this path has no language to offer (the
                             // full probe reads MediaMetadata, which folds no language field), and
                             // a positional call silently put the chapters in its place.
-                            if (cont.isActive) cont.resume(Probe(duration, genre, chapters = chapters))
+                            if (cont.isActive) cont.resume(Probe(duration, genre, chapters = chapters, readOk = readOk))
                         }
 
                         exo.addListener(object : Player.Listener {
@@ -364,7 +371,9 @@ class DurationExtractor @Inject constructor(
 
                             override fun onPlayerError(error: PlaybackException) {
                                 Log.d(TAG, "duration probe failed for $mediaUri", error)
-                                finish(null)
+                                // A container the parser rejects is an answer about the file. A
+                                // connection, a server status or a decoder is not.
+                                finish(null, readOk = error.errorCode in PARSING_ERRORS)
                             }
                         })
 
@@ -381,11 +390,11 @@ class DurationExtractor @Inject constructor(
                         // the coroutine hanging until the 30s timeout — resolve it now.
                         Log.d(TAG, "duration probe setup failed for $mediaUri", e)
                         player?.release()
-                        if (settled.compareAndSet(false, true) && cont.isActive) cont.resume(Probe(null, null))
+                        if (settled.compareAndSet(false, true) && cont.isActive) cont.resume(Probe(null, null, readOk = false))
                     }
                 }
             }
-        } ?: Probe(null, null)
+        } ?: Probe(null, null, readOk = false)
 
     /**
      * Pulls embedded ID3v2 CHAP frames out of the prepared player's track metadata, in start-time
@@ -441,6 +450,9 @@ class DurationExtractor @Inject constructor(
     private companion object {
         const val TAG = "HomerMeta"
         const val PROBE_TIMEOUT_MS = 30_000L
+
+        /** PlaybackException's ERROR_CODE_PARSING_* range: the bytes arrived and are not a valid file. */
+        val PARSING_ERRORS = 3000..3999
 
         /**
          * Shorter than the full probe's on purpose. A working decoder-free probe resolves in well

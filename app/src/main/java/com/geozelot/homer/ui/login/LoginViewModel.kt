@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import com.geozelot.homer.R
 import com.geozelot.homer.data.auth.AuthRepository
 import com.geozelot.homer.data.library.ShareResolver
+import com.geozelot.homer.data.net.awaitAtMost
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -17,7 +18,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -140,10 +140,15 @@ class LoginViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(status = Status.Connecting, error = null)
             try {
                 // Bounded. A server that never answers held this at "connecting" for as long as every
-                // request it makes could take to time out — minutes — with the form disabled.
-                val result = withTimeoutOrNull(SHARE_TIMEOUT_MS) {
-                    authRepository.useShare(_uiState.value.shareUrl, _uiState.value.sharePassword)
+                // request it makes could take to time out — minutes — with the form disabled. Only
+                // the asking is waited on at most this long; adopting the share happens after, here,
+                // so a Cancel or the timeout can never leave it half done or done behind the form.
+                val url = _uiState.value.shareUrl
+                val password = _uiState.value.sharePassword
+                val result = awaitAtMost(viewModelScope, SHARE_TIMEOUT_MS) {
+                    authRepository.resolveShare(url, password)
                 } ?: ShareResolver.Result.Unreachable
+                if (result is ShareResolver.Result.Ok) authRepository.adoptShare(result)
                 when (result) {
                     is ShareResolver.Result.Ok -> succeeded() // AuthState flips; app navigates away
                     ShareResolver.Result.PasswordRequired -> fail(R.string.login_err_share_password)
@@ -168,7 +173,8 @@ class LoginViewModel @Inject constructor(
                 Log.d(TAG, "startLogin: server='${_uiState.value.serverUrl}'") // Log.d: stripped from release
                 // Bounded, like the share link: one unanswered request was otherwise a minute of a
                 // disabled form, a connect timeout and a read timeout back to back.
-                val init = withTimeoutOrNull(CONNECT_TIMEOUT_MS) { authRepository.beginLogin(_uiState.value.serverUrl) }
+                val server = _uiState.value.serverUrl
+                val init = awaitAtMost(viewModelScope, CONNECT_TIMEOUT_MS) { authRepository.beginLogin(server) }
                 if (init == null) {
                     Log.w(TAG, "startLogin: no answer from the server within ${CONNECT_TIMEOUT_MS / 1000}s")
                     fail(R.string.login_err_unreachable)

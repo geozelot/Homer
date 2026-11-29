@@ -8,6 +8,8 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -19,7 +21,9 @@ import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import com.geozelot.homer.data.db.dao.AudioFileDao
 import com.geozelot.homer.data.db.dao.PlaybackStateDao
+import com.geozelot.homer.data.sync.HomerSyncRepository
 import com.geozelot.homer.data.settings.PlaybackSettings
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -28,6 +32,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -55,6 +60,18 @@ class PlaybackService : MediaLibraryService() {
 
     @Inject
     lateinit var playbackStateDao: PlaybackStateDao
+
+    @Inject
+    lateinit var audioFileDao: AudioFileDao
+
+    @Inject
+    lateinit var homerSync: HomerSyncRepository
+
+    @Inject
+    lateinit var resumePull: ResumePull
+
+    /** Books a sync moved on another device since a press of Play started asking — see [AskFirstPlayer]. */
+    private val movedElsewhere = mutableSetOf<String>()
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var player: ExoPlayer? = null
@@ -117,7 +134,20 @@ class PlaybackService : MediaLibraryService() {
             applyVolumeMode(playbackSettings.volumeMode.first())
         }
 
-        session = MediaLibrarySession.Builder(this, exoPlayer, LibraryCallback())
+        // Every stop of playback, from wherever it came: the app, the notification, a headset, the
+        // audio focus going elsewhere, the end of a book. What "paused for a while" is measured from.
+        exoPlayer.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) resumePull.notePaused()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) resumePull.notePaused()
+            }
+        })
+        serviceScope.launch { homerSync.pulledPositions.collect { movedElsewhere += it } }
+
+        session = MediaLibrarySession.Builder(this, AskFirstPlayer(exoPlayer), LibraryCallback())
             // What a tap on the media notification opens. Without one the notification was inert:
             // tapping it — the most natural way back to the player — did nothing at all.
             .apply { sessionActivity()?.let(::setSessionActivity) }
@@ -235,6 +265,75 @@ class PlaybackService : MediaLibraryService() {
         return PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
+    /**
+     * The player the session hands out, which asks the other devices before resuming a book left
+     * paused for a while — when Play is pressed anywhere but in Homer itself.
+     *
+     * Homer's own player screen asks for itself before it presses Play ([PlaybackConnection]), and
+     * passes straight through here. The media notification, a headset, a car and the system's media
+     * controls press Play on the session directly, and none of them asked: a book continued on
+     * another device, resumed from the lock screen, played on from this one's old spot, and its next
+     * save overwrote the newer position everywhere.
+     */
+    private inner class AskFirstPlayer(player: ExoPlayer) : ForwardingPlayer(player) {
+        private var asking: Job? = null
+
+        override fun play() {
+            if (!askFirst()) super.play()
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady && askFirst()) return
+            if (!playWhenReady) stopAsking()
+            super.setPlayWhenReady(playWhenReady)
+        }
+
+        override fun pause() {
+            stopAsking()
+            super.pause()
+        }
+
+        /** Starts asking, when this press of Play should; true when it did, and will play itself. */
+        private fun askFirst(): Boolean {
+            // Pressed again while asking: play now — the second press says the wait is too long.
+            if (asking?.isActive == true) {
+                stopAsking()
+                return false
+            }
+            if (playWhenReady) return false
+            val mediaSession = session ?: return false
+            val from = mediaSession.controllerForCurrentRequest ?: return false
+            if (from.packageName == packageName && !mediaSession.isMediaNotificationController(from)) return false
+            if (!resumePull.due()) return false
+            asking = serviceScope.launch {
+                // Only what THIS pull brings counts as having moved elsewhere.
+                movedElsewhere.clear()
+                resumePull.pullAndWait(force = true, timeoutMs = ResumePull.WAIT_MS)
+                moveToWhereItWasLeft()
+                playNow()
+            }
+            return true
+        }
+
+        private suspend fun moveToWhereItWasLeft() {
+            val mediaId = currentMediaItem?.mediaId ?: return
+            val bookId = audioFileDao.findBookIdForFile(mediaId) ?: return
+            if (!movedElsewhere.remove(bookId)) return
+            val stored = playbackStateDao.findByBookId(bookId) ?: return
+            if (isListening()) return
+            if (seekToSaved(stored.currentMediaId, stored.positionMs)) {
+                Log.i(TAG, "resume: moving to where another device left the book")
+            }
+        }
+
+        private fun playNow() = super.play()
+
+        private fun stopAsking() {
+            asking?.cancel()
+            asking = null
+        }
+    }
+
     private inner class LibraryCallback : MediaLibrarySession.Callback {
 
         /**
@@ -252,6 +351,9 @@ class PlaybackService : MediaLibraryService() {
             val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             serviceScope.launch {
                 try {
+                    // The other devices first, briefly: the place this one remembers may be the one
+                    // another device has listened on from since.
+                    resumePull.pullAndWait(force = true, timeoutMs = ResumePull.WAIT_MS)
                     val last = playbackStateDao.mostRecent()
                     val playlist = last?.let { playlistResolver.resolve(it.bookId) }
                     if (last == null || playlist == null || playlist.items.isEmpty()) {
