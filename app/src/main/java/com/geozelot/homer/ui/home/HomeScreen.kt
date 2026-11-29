@@ -56,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -76,6 +77,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -338,10 +340,11 @@ fun HomeScreen(
 
     val gridState = rememberLazyGridState()
 
-    // With the field open, the rest of the library takes one tap to CLOSE it and does nothing else.
-    // That tap is consumed, so tapping a book dismisses the search rather than dismissing it and
-    // opening the book at once — which read as two things happening for one deliberate action, and
-    // left you in a player you had not asked for.
+    // With the field open, the chrome around the results — the top bar, the listening panel, the
+    // rails — takes one tap to CLOSE it and does nothing else. That tap is consumed, so a tap on the
+    // settings button or a listening cover ends the typing rather than also leaving the screen.
+    //
+    // The results themselves do not use this; see [endSearchOnResults].
     //
     // The whole gesture is swallowed, not just its first touch: a tap that turns into a drag would
     // otherwise scroll a list it had just been refused permission to tap.
@@ -372,6 +375,46 @@ fun HomeScreen(
             viewModel.commitSearchText()
             viewModel.setSearchQuery("")
             searching = false
+        }
+    }
+
+    // The results are what the typing was FOR, so a tap on one does what it says — opens the book,
+    // opens the shelf, adds the chip — and ends the typing too, keeping what was typed as a chip just
+    // as every other way out does. It used to be swallowed like a tap on the chrome: the first tap
+    // only closed the box, and the book took a second one.
+    //
+    // Scrolling the results is not a tap and ends nothing. It only puts the keyboard away, so there
+    // is more of the list to see, and the field stays open with what was typed in it.
+    //
+    // The arrange panel keeps the old rule here too: it is not a search, there is no result to have
+    // meant, and a tap on the library while it is open means "put this away".
+    val keyboard = LocalSoftwareKeyboardController.current
+    val endSearchOnResults = Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (!searchingNow && !arrangingNow) return@awaitEachGesture
+            val swallow = arrangingNow
+            if (swallow) down.consume()
+            // How far the finger got from where it came down, to tell a tap from a scroll.
+            var travelled = 0f
+            var pressed = true
+            while (pressed) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (swallow) event.changes.forEach { it.consume() }
+                event.changes.firstOrNull { it.id == down.id }?.let {
+                    travelled = maxOf(travelled, (it.position - down.position).getDistance())
+                }
+                pressed = event.changes.any { it.pressed }
+            }
+            when {
+                arrangingNow -> arranging = false
+                travelled > viewConfiguration.touchSlop -> keyboard?.hide()
+                else -> {
+                    viewModel.commitSearchText()
+                    viewModel.setSearchQuery("")
+                    searching = false
+                }
+            }
         }
     }
 
@@ -416,9 +459,14 @@ fun HomeScreen(
     // state this is here to avoid. Turning back restores the expanded default, and a tap or a pull
     // still opens it in either.
     val fold = rememberSaveable(layout.foldListening, saver = ListeningFold.Saver) {
-        ListeningFold(expanded = !layout.foldListening)
+        ListeningFold(if (layout.foldListening) 0f else 1f)
     }
-    val pullToExpandPx = with(LocalDensity.current) { ListeningPullToExpand.toPx() }
+    val foldScope = rememberCoroutineScope()
+    val foldMotion = remember(fold) { ListeningFoldMotion(fold, foldScope) }
+    // Fully open is the one change to the panel that is composed rather than drawn — see ListeningShelf.
+    val panelOpen by remember(fold) { derivedStateOf { fold.expanded } }
+    val foldTravelPx = with(LocalDensity.current) { ListeningFoldTravel.toPx() }
+    val pullTravelPx = with(LocalDensity.current) { ListeningPullTravel.toPx() }
     // Read here rather than inside the grid: `libraryContent` runs in a LazyGridScope, which is not
     // a composition, so a CompositionLocal is unreachable from it. Reading it in the composition
     // that OWNS the grid is also what makes a language change rebuild the labels.
@@ -454,36 +502,52 @@ fun HomeScreen(
      * it is gone: a log on every 250ms of drag is a cost in a build nobody is debugging, and the rules
      * it was watching are covered by `ListeningFoldTest`.
      *
-     * The cost, stated: momentum no longer reaches the fold at all, so the panel does not fold on a
-     * fling that follows a lift. It folds on the drag that produced the fling, which is the same
-     * moment to a reader. The rule "a fling must never unfold it" is now true by construction rather
-     * than by a check, which is why `ListeningFold` no longer takes a flag for it.
+     * Momentum does not reach this at all, so a fling can never OPEN the panel — true by
+     * construction rather than by a check. A fling into the library does fold it the rest of the way,
+     * but that is [ListeningFoldMotion] watching the list after the lift, not the fling's deltas
+     * arriving here.
      */
     // Nothing to fold where the panel is a rail, so the gesture is not installed there: it would
     // sum a delta on every pointer event of every drag and hand the answer to a state nobody reads.
-    val pullToExpand = if (layout.listeningRail) Modifier else Modifier.pointerInput(gridState, fold, pullToExpandPx) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            var pressed = true
-            while (pressed) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val dy = event.changes.fold(0f) { sum, change -> sum + change.positionChange().y }
-                if (dy != 0f) {
-                    // `canScrollBackward` rather than the first-item index and offset: it is the
-                    // question being asked, answered by the state itself.
-                    fold.onScroll(
-                        deltaY = dy,
-                        atTop = !gridState.canScrollBackward,
-                        threshold = pullToExpandPx,
-                    )
+    //
+    // It drives a continuous fold now rather than a switch: every delta moves the panel by its share
+    // of [ListeningFoldTravel] or [ListeningPullTravel], so it follows the finger and stays wherever
+    // the finger leaves it.
+    val pullToExpand = if (layout.listeningRail) {
+        Modifier
+    } else {
+        Modifier.pointerInput(gridState, fold, foldTravelPx, pullTravelPx) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                // A finger takes the panel from wherever an animation had it.
+                foldMotion.stop()
+                var lastDy = 0f
+                var pressed = true
+                while (pressed) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val dy = event.changes.fold(0f) { sum, change -> sum + change.positionChange().y }
+                    if (dy != 0f) {
+                        // `canScrollBackward` rather than the first-item index and offset: it is the
+                        // question being asked, answered by the state itself.
+                        fold.onScroll(
+                            deltaY = dy,
+                            atTop = !gridState.canScrollBackward,
+                            foldTravel = foldTravelPx,
+                            pullTravel = pullTravelPx,
+                        )
+                        lastDy = dy
+                    }
+                    pressed = event.changes.any { it.pressed }
                 }
-                pressed = event.changes.any { it.pressed }
+                // Lifted on the way into the library: a fling that carries the list on takes the panel
+                // the rest of the way folded. Momentum never OPENS it — that stays the finger's to do.
+                if (lastDy < 0f && fold.fraction > 0f) foldMotion.foldIfFlung(gridState)
             }
         }
     }
 
     // Every time the box opens, not just the first.
-    LaunchedEffect(searching) { if (searching) fold.onSearchOpened() }
+    LaunchedEffect(searching) { if (searching) foldMotion.animateTo(0f) }
 
     Column(
         modifier = modifier
@@ -539,8 +603,9 @@ fun HomeScreen(
             if (!layout.mergeTopBar) HorizontalDivider(color = Line.copy(alpha = 0.45f))
             ListeningShelf(
                 books = listeningShelf,
-                expanded = fold.expanded,
-                onExpand = fold::onPanelTapped,
+                fraction = { fold.fraction },
+                expanded = panelOpen,
+                onExpand = { foldMotion.animateTo(1f) },
                 rowState = shelfRowState,
                 onOpen = onBookClick,
                 actions = actions,
@@ -693,9 +758,9 @@ fun HomeScreen(
                             state = gridState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                // Before dismissSearch, and consuming nothing — see `pullToExpand`.
+                                // Before the search gesture, and consuming nothing — see `pullToExpand`.
                                 .then(pullToExpand)
-                                .then(dismissSearch),
+                                .then(endSearchOnResults),
                             contentPadding = PaddingValues(
                                 start = LibraryGridPadding, end = LibraryGridPadding, top = 4.dp, bottom = 20.dp,
                             ),

@@ -1,5 +1,7 @@
 package com.geozelot.homer.ui.home
 
+import androidx.compose.runtime.saveable.SaverScope
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,185 +11,119 @@ import org.junit.Test
  *
  * These exist because the first version of this logic lived in a nested-scroll callback, read
  * correctly, compiled, and did not work on a device — and nothing could be asserted about it without
- * one. Every rule the panel is supposed to obey is now a test.
+ * one. Every rule the panel is supposed to obey is a test.
  */
 class ListeningFoldTest {
 
-    private val threshold = 64f
+    private val foldTravel = 100f
+    private val pullTravel = 200f
 
-    /**
-     * One finger-drag delta. Positive travels back towards the top of the list.
-     *
-     * There used to be a `fling` helper beside this, passing `fromUser = false`. Momentum cannot
-     * reach the fold any more — the input is raw pointer travel, so only a finger gets here — and the
-     * flag it set went with it. The rule it asserted, that a flick home must not open the panel,
-     * now holds because there is nothing for a flick to send.
-     */
+    /** One finger-drag delta. Positive travels back towards the top of the list. */
     private fun ListeningFold.drag(dy: Float, atTop: Boolean = true) =
-        onScroll(dy, atTop = atTop, threshold = threshold)
+        onScroll(dy, atTop = atTop, foldTravel = foldTravel, pullTravel = pullTravel)
+
+    private fun assertOpen(expected: Float, fold: ListeningFold, message: String? = null) =
+        assertEquals(message, expected, fold.fraction, 0.0001f)
 
     // ── where it starts ──────────────────────────────────────────────────────────────────────
 
     @Test
-    fun `it starts expanded`() {
-        assertTrue(ListeningFold().expanded)
+    fun `it starts fully open`() {
+        val fold = ListeningFold()
+        assertOpen(1f, fold)
+        assertTrue(fold.expanded)
     }
 
-    // ── folding: automatic, every time ───────────────────────────────────────────────────────
+    // ── folding follows the finger ──────────────────────────────────────────────────────────
 
     @Test
-    fun `scrolling down into the library folds it`() {
+    fun `travel into the library folds it in proportion`() {
         val fold = ListeningFold()
         fold.drag(-30f)
-        assertFalse(fold.expanded)
+        assertOpen(0.7f, fold)
+        assertFalse("part-way is not open", fold.expanded)
+        fold.drag(-40f, atTop = false)
+        assertOpen(0.3f, fold)
     }
 
     @Test
-    fun `it folds again on a later scroll, not only the first`() {
+    fun `it folds anywhere in the list, and no further than folded`() {
         val fold = ListeningFold()
-        fold.drag(-30f)
-        fold.onPanelTapped()
-        assertTrue(fold.expanded)
-        // Scrolling down a second time must fold it again — there is no once-only latch.
-        fold.drag(-30f, atTop = false)
-        assertFalse(fold.expanded)
+        fold.drag(-500f, atTop = false)
+        assertOpen(0f, fold)
+    }
+
+    // ── opening: only a pull against the top ─────────────────────────────────────────────────
+
+    @Test
+    fun `a pull at the top opens it by how far it pulls`() {
+        val fold = ListeningFold(0f)
+        fold.drag(50f)
+        assertOpen(0.25f, fold)
+        fold.drag(50f)
+        assertOpen(0.5f, fold, "and stays there — nothing snaps")
     }
 
     @Test
-    fun `search opening folds it, every time`() {
-        val fold = ListeningFold()
-        fold.onSearchOpened()
-        assertFalse(fold.expanded)
-        fold.onPanelTapped()
-        fold.onSearchOpened()
-        assertFalse(fold.expanded)
-    }
-
-    // ── unfolding: only ever asked for ───────────────────────────────────────────────────────
-
-    @Test
-    fun `a tap unfolds it`() {
-        val fold = ListeningFold()
-        fold.onSearchOpened()
-        fold.onPanelTapped()
+    fun `a pull opens it no further than fully`() {
+        val fold = ListeningFold(0.9f)
+        fold.drag(500f)
+        assertOpen(1f, fold)
         assertTrue(fold.expanded)
     }
-
-    @Test
-    fun `a tap never folds it`() {
-        val fold = ListeningFold()
-        fold.onPanelTapped()
-        assertTrue(fold.expanded)
-    }
-
-    @Test
-    fun `pulling down past the threshold at the top unfolds it`() {
-        val fold = ListeningFold()
-        fold.onSearchOpened()
-        fold.drag(40f, atTop = true)
-        assertFalse("not yet — under the threshold", fold.expanded)
-        fold.drag(40f, atTop = true)
-        assertTrue(fold.expanded)
-    }
-
-    @Test
-    fun `a pull short of the threshold leaves it folded`() {
-        val fold = ListeningFold()
-        fold.onSearchOpened()
-        fold.drag(20f)
-        fold.drag(20f)
-        assertFalse(fold.expanded)
-    }
-
-    @Test
-    fun `reversing mid-pull discards what was accumulated`() {
-        val fold = ListeningFold()
-        fold.onSearchOpened()
-        fold.drag(60f)
-        fold.drag(-5f)
-        // Would have been over the line on the sum; is not, because the pull was abandoned.
-        fold.drag(60f)
-        assertFalse(fold.expanded)
-    }
-
-    // ── the rule that makes it feel deliberate ───────────────────────────────────────────────
-
-
-
-    @Test
-    fun `pulling while already expanded changes nothing`() {
-        val fold = ListeningFold()
-        fold.drag(500f, atTop = true)
-        assertTrue(fold.expanded)
-    }
-
-
-    @Test
-    fun `a downward delta below the top does not count as pull progress`() {
-        // Scrolling up toward the top is positive too; only travel against the END counts.
-        val fold = ListeningFold()
-        fold.onSearchOpened()
-        fold.drag(60f, atTop = false)
-        fold.drag(60f, atTop = false)
-        assertFalse(fold.expanded)
-    }
-
-    // ── what survives a rotation ─────────────────────────────────────────────────────────────
 
     @Test
     fun `scrolling home is not itself a pull`() {
-        // Every delta of the trip back up is below the top, so none of it counts — the count starts
-        // over each time rather than banking travel that was really just scrolling.
         val fold = ListeningFold()
-        fold.drag(-30f)
-        assertFalse(fold.expanded)
+        fold.drag(-100f)
         repeat(10) { fold.drag(200f, atTop = false) }
-        assertFalse("2000dp of scrolling home must not open it", fold.expanded)
+        assertOpen(0f, fold, "2000 of scrolling home must not open it")
     }
 
     @Test
-    fun `travel either side of reaching the top does not add up`() {
-        val fold = ListeningFold()
-        fold.onSearchOpened()
+    fun `travel before reaching the top does not count, travel after it does`() {
+        val fold = ListeningFold(0f)
         fold.drag(60f, atTop = false)
         fold.drag(20f, atTop = true)
-        assertFalse("the 60 was scrolling, not pulling", fold.expanded)
+        assertOpen(0.1f, fold)
     }
 
     @Test
-    fun `pulling at the top opens it whatever came before`() {
-        // The point of the rewrite: no state carried from an earlier gesture can leave this stuck.
-        val fold = ListeningFold()
-        fold.drag(-30f)
-        fold.drag(30f, atTop = false)
-        assertFalse(fold.expanded)
-        fold.drag(70f, atTop = true)
+    fun `a pull and a fold in one gesture net out`() {
+        val fold = ListeningFold(0f)
+        fold.drag(100f)
+        fold.drag(-25f)
+        assertOpen(0.25f, fold)
+    }
+
+    // ── the composable's animations ──────────────────────────────────────────────────────────
+
+    @Test
+    fun `settling sets it outright, within bounds`() {
+        val fold = ListeningFold(0.4f)
+        fold.settle(1f)
         assertTrue(fold.expanded)
+        fold.settle(-1f)
+        assertOpen(0f, fold)
     }
 
     @Test
-    fun `nothing needs a gesture to end for it to work again`() {
-        // There is no end-of-gesture callback any more. Pulling works on the very next delta after
-        // any amount of scrolling, which is what the missed onPostFling used to make impossible.
+    fun `an animation landing a hair short of open counts as open`() {
         val fold = ListeningFold()
-        repeat(5) {
-            fold.drag(-40f)
-            fold.drag(40f, atTop = false)
-        }
-        fold.drag(70f, atTop = true)
+        fold.settle(0.9995f)
         assertTrue(fold.expanded)
     }
 
     // ── what survives a rotation ─────────────────────────────────────────────────────────────
 
     @Test
-    fun `only the fold state is saved`() {
+    fun `how far open it was is saved`() {
         val fold = ListeningFold()
-        fold.onSearchOpened()
-        assertFalse(fold.expanded)
-        val restored = ListeningFold.Saver.run { restore(false) }!!
-        assertFalse(restored.expanded)
-        restored.drag(70f, atTop = true)
-        assertTrue(restored.expanded)
+        fold.drag(-45f)
+        val saved = with(ListeningFold.Saver) { SaverScope { true }.save(fold) }!!
+        val restored = ListeningFold.Saver.restore(saved)!!
+        assertOpen(0.55f, restored)
+        restored.drag(90f)
+        assertOpen(1f, restored)
     }
 }

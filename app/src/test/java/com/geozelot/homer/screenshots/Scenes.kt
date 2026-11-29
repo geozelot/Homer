@@ -166,9 +166,11 @@ internal object Scenes {
         Column(modifier = Modifier.fillMaxSize()) {
             TopBar(updateWaiting = false, onHelp = {}, onSettings = {})
             HorizontalDivider(color = Line.copy(alpha = 0.45f))
+            val panelOpen = !searchOpen && open.isEmpty()
             ListeningShelf(
                 books = DemoLibrary.listening,
-                expanded = !searchOpen && open.isEmpty(),
+                fraction = { if (panelOpen) 1f else 0f },
+                expanded = panelOpen,
                 onExpand = {},
                 rowState = rememberLazyListState(),
                 onOpen = {},
