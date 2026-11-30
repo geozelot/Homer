@@ -268,6 +268,8 @@
     <string name="lib_scan_now_tags">Liest Tags · Buch %1$d von %2$d</string>
     <string name="server_trouble_error">Dein Server antwortet mit einem Fehler (HTTP %1$d), deshalb fragt Homer ihn vorerst nicht mehr</string>
     <string name="server_trouble_unreachable">Dein Server ist nicht erreichbar, deshalb fragt Homer ihn vorerst nicht mehr</string>
+    <string name="server_trouble_throttled">Dein Server bremst dieses Netz nach zu vielen Fehlanmeldungen aus — egal von welcher App oder welchem Gerät hier. Homer wartet und versucht es später wieder</string>
+    <string name="server_trouble_sign_in">Dein Server lehnt Homers Anmeldung ab, deshalb fragt Homer ihn nicht mehr. Falls du Homers App-Passwort in Nextcloud entfernt hast, melde dich ab und wieder an</string>
     <string name="sync_show_hidden">Ausgeblendete Bücher zeigen</string>
     <string name="sync_rediscover">Neu suchen</string>
     <string name="sync_discovering">Server wird durchsucht…</string>
@@ -450,6 +452,7 @@
     <string name="player_error_server">Serverfehler (HTTP %1$d) — erneut versuchen</string>
     <string name="player_error_server_unknown">Der Server meldet einen Fehler — erneut versuchen</string>
     <string name="player_error_sign_in">Der Server lehnt die Anmeldung ab — erneut versuchen</string>
+    <string name="player_error_throttled">Der Server bremst dieses Netz nach Fehlanmeldungen aus — später erneut versuchen</string>
     <string name="player_error_missing">Diese Datei ist nicht mehr auf dem Server — erneut versuchen</string>
     <string name="player_error_other">Wiedergabe mit einem Fehler abgebrochen — erneut versuchen</string>
     <string name="player_speed_value">%1$s×</string>
@@ -710,6 +713,7 @@
     <string name="lib_progress_account">%1$s</string>
     <string name="lib_progress_device">Nur auf diesem Gerät</string>
     <string name="lib_progress_desc_account">Dein Hörfortschritt, privat, auf jedem Homer, in dem du angemeldet bist.</string>
+    <string name="lib_progress_refused">Der Server lehnt die Anmeldung dieses Kontos ab, deshalb wird dein Hörfortschritt nicht synchronisiert. Ändere das Konto, um dich neu anzumelden.</string>
     <string name="lib_progress_desc_device">Dein Hörfortschritt verlässt dieses Telefon nie.</string>
     <string name="lib_rules_header">REGELN DIESER BIBLIOTHEK</string>
     <string name="lib_rules_owner">gehört dir</string>

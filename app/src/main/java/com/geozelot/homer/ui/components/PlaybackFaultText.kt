@@ -15,6 +15,7 @@ fun playbackFaultText(fault: PlaybackFault?): String = when (fault) {
         stringResource(R.string.player_error_server_unknown)
     }
     PlaybackFault.SignIn -> stringResource(R.string.player_error_sign_in)
+    PlaybackFault.Throttled -> stringResource(R.string.player_error_throttled)
     PlaybackFault.Missing -> stringResource(R.string.player_error_missing)
     PlaybackFault.Other, null -> stringResource(R.string.player_error_other)
 }

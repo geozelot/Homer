@@ -151,6 +151,31 @@ class ServerAnswersTest {
         assertFalse(answers.worthAsking("https://cloud.test/next.mp3"))
     }
 
+    // ── a network turned away ────────────────────────────────────────────────────────────────
+
+    @Test
+    fun `one 429 is the server turning this network away`() {
+        // Nextcloud's brute-force protection: not a hiccup to retry three times first.
+        status("https://cloud.test/book.mp3", 429)
+        assertEquals(ServerAnswers.Trouble.Throttled, trouble())
+        assertFalse(answers.worthAsking("https://cloud.test/next.mp3"))
+        assertFalse(answers.answeredOk("https://cloud.test/book.mp3"))
+        assertFalse(answers.answeredGone("https://cloud.test/book.mp3"))
+
+        status("https://cloud.test/book.mp3", 206)
+        assertNull(trouble())
+    }
+
+    @Test
+    fun `a refusal the sign-in guard answered itself is not the server's answer`() {
+        repeat(3) { status("https://cloud.test/$it", 500) }
+        get("https://cloud.test/held.mp3") {
+            respond(it, 401).newBuilder().header(SignInGuard.NOT_SENT_HEADER, "1").build()
+        }
+        assertEquals("still failing: nothing reached it", ServerAnswers.Trouble.ServerError(500), trouble())
+        assertFalse(answers.answeredOk("https://cloud.test/held.mp3"))
+    }
+
     // ── what the answers say about a file ────────────────────────────────────────────────────
 
     @Test

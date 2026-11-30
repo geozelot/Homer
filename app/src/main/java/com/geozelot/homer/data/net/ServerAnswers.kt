@@ -54,6 +54,18 @@ class ServerAnswers @Inject constructor() : Interceptor {
 
         /** Nothing came back at all: connection refused, timed out, name not found. */
         data object Unreachable : Trouble
+
+        /**
+         * It is turning this network away (HTTP 429): Nextcloud's brute-force protection, after
+         * too many failed sign-ins from the address. Not Homer's alone to cause, nor to fix.
+         */
+        data object Throttled : Trouble
+
+        /**
+         * It refused Homer's sign-in. Not recorded here — see [SignInGuard] — but said in the same
+         * place, so it is one of these.
+         */
+        data object SignInRefused : Trouble
     }
 
     private val lock = Any()
@@ -96,9 +108,12 @@ class ServerAnswers @Inject constructor() : Interceptor {
     fun worthAsking(url: String): Boolean {
         val server = serverOf(url) ?: return true
         synchronized(lock) {
-            if (server !in _troubles.value) return true
+            val trouble = _troubles.value[server] ?: return true
             val streak = streaks[server] ?: return true
-            return System.currentTimeMillis() - streak.lastFailureAtMs >= RETRY_AFTER_MS
+            // A throttled address stays throttled for as long as its failures are recent — half an
+            // hour for the refusals — so it is left alone for longer.
+            val rest = if (trouble == Trouble.Throttled) THROTTLED_REST_MS else RETRY_AFTER_MS
+            return System.currentTimeMillis() - streak.lastFailureAtMs >= rest
         }
     }
 
@@ -114,6 +129,8 @@ class ServerAnswers @Inject constructor() : Interceptor {
             if (chain.call().isCanceled()) forget(url) else record(url, TRANSPORT_FAILURE)
             throw e
         }
+        // Answered here, not by the server — see SignInGuard. It says nothing about the server.
+        if (response.header(SignInGuard.NOT_SENT_HEADER) != null) return response
         record(url, response.code)
         // The status arrives with the headers, and the file after them. A body that then stalls
         // or breaks off is a read that failed, whatever the status said.
@@ -163,7 +180,18 @@ class ServerAnswers @Inject constructor() : Interceptor {
         synchronized(lock) {
             lastStatus[key] = code
             val now = System.currentTimeMillis()
-            if (serverFailed) {
+            if (code == 429) {
+                // One is enough: it is not a hiccup but the server saying "not from you, not now".
+                val streak = streaks.getOrPut(server) { Streak() }
+                if (streak.failures == 0) streak.sinceMs = now
+                streak.failures++
+                streak.lastCode = code
+                streak.lastFailureAtMs = now
+                if (_troubles.value[server] != Trouble.Throttled) {
+                    if (_troubles.value[server] == null) started = Trouble.Throttled
+                    _troubles.value = _troubles.value + (server to Trouble.Throttled)
+                }
+            } else if (serverFailed) {
                 val streak = streaks.getOrPut(server) { Streak() }
                 if (streak.failures == 0) streak.sinceMs = now
                 streak.failures++
@@ -196,6 +224,8 @@ class ServerAnswers @Inject constructor() : Interceptor {
     private fun describe(trouble: Trouble) = when (trouble) {
         is Trouble.ServerError -> "answering with HTTP ${trouble.code}"
         Trouble.Unreachable -> "not reachable"
+        Trouble.Throttled -> "turning this network away (HTTP 429, brute-force protection)"
+        Trouble.SignInRefused -> "refusing the sign-in"
     }
 
     /**
@@ -253,6 +283,9 @@ class ServerAnswers @Inject constructor() : Interceptor {
 
         /** How long a failing server is left alone before one more request is let through to it. */
         const val RETRY_AFTER_MS = 60_000L
+
+        /** The same for one that is throttling this network — see [Trouble.Throttled]. */
+        const val THROTTLED_REST_MS = 5 * 60_000L
 
         /** The server part of [url] — scheme, host and port — or null for one that is not http(s). */
         fun serverOf(url: String): String? = url.toHttpUrlOrNull()?.let(::serverKey)

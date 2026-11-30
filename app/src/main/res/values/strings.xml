@@ -285,6 +285,8 @@
     <string name="lib_scan_now_tags">Reading tags · book %1$d of %2$d</string>
     <string name="server_trouble_error">Your server is answering with an error (HTTP %1$d), so Homer has stopped asking it for now</string>
     <string name="server_trouble_unreachable">Your server can\'t be reached, so Homer has stopped asking it for now</string>
+    <string name="server_trouble_throttled">Your server is holding this network back after too many failed sign-ins — from any app or device here. Homer waits and tries again later</string>
+    <string name="server_trouble_sign_in">Your server refused Homer\'s sign-in, so Homer has stopped asking it. If you removed Homer\'s app password in Nextcloud, sign out and in again</string>
     <string name="sync_show_hidden">Show hidden books</string>
     <string name="sync_rediscover">Rediscover</string>
     <string name="sync_discovering">Scanning your server…</string>
@@ -482,6 +484,7 @@
     <string name="player_error_server">Server error (HTTP %1$d) — Retry</string>
     <string name="player_error_server_unknown">The server answered with an error — Retry</string>
     <string name="player_error_sign_in">The server refused the sign-in — Retry</string>
+    <string name="player_error_throttled">The server is holding this network back after failed sign-ins — Retry later</string>
     <string name="player_error_missing">This file is no longer on the server — Retry</string>
     <string name="player_error_other">Playback stopped on an error — Retry</string>
     <string name="player_speed_value">%1$s×</string>
@@ -744,6 +747,7 @@
     <string name="lib_progress_account">%1$s</string>
     <string name="lib_progress_device">Only on this device</string>
     <string name="lib_progress_desc_account">Your place in each book, private to you, on every Homer you sign in to.</string>
+    <string name="lib_progress_refused">The server refused this account\'s sign-in, so your place in your books isn\'t syncing. Change the account to sign in again.</string>
     <string name="lib_progress_desc_device">Your place in each book never leaves this phone.</string>
     <string name="lib_rules_header">THIS LIBRARY\'S RULES</string>
     <string name="lib_rules_owner">you own it</string>

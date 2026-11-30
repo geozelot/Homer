@@ -409,6 +409,8 @@ private fun ScanRow(
             serverTrouble is ServerAnswers.Trouble.ServerError ->
                 stringResource(R.string.server_trouble_error, serverTrouble.code)
             serverTrouble == ServerAnswers.Trouble.Unreachable -> stringResource(R.string.server_trouble_unreachable)
+            serverTrouble == ServerAnswers.Trouble.Throttled -> stringResource(R.string.server_trouble_throttled)
+            serverTrouble == ServerAnswers.Trouble.SignInRefused -> stringResource(R.string.server_trouble_sign_in)
             busy -> stringResource(R.string.sync_pass_queued)
             bookCount == 0 -> stringResource(R.string.lib_books_none)
             else -> statusLine(bookCount, lastScannedAt, now)

@@ -24,6 +24,7 @@ import com.geozelot.homer.data.library.BookCover
 import com.geozelot.homer.data.library.BookEditor
 import com.geozelot.homer.data.library.IgnoredFolders
 import com.geozelot.homer.data.net.ServerAnswers
+import com.geozelot.homer.data.net.SignInGuard
 import com.geozelot.homer.data.library.IndexPass
 import com.geozelot.homer.data.library.LibraryIndexManager
 import com.geozelot.homer.data.library.LibraryMaintenance
@@ -390,6 +391,7 @@ class HomeViewModel @Inject constructor(
     private val bookEdit: BookEditCoordinator,
     private val ignoredFolderStore: IgnoredFolders,
     serverAnswers: ServerAnswers,
+    signInGuard: SignInGuard,
 ) : ViewModel() {
 
     /**
@@ -398,9 +400,19 @@ class HomeViewModel @Inject constructor(
      * down holds back no library work.
      */
     val serverTrouble: StateFlow<ServerAnswers.Trouble?> =
-        combine(serverAnswers.troubles, authRepository.credentials) { troubles, library ->
-            library?.serverUrl?.let(ServerAnswers::serverOf)?.let(troubles::get)
+        combine(serverAnswers.troubles, signInGuard.refused, authRepository.credentials) { troubles, _, library ->
+            when {
+                library == null -> null
+                // First: while the sign-in is refused, nothing else gets as far as the server.
+                signInGuard.refuses(library) -> ServerAnswers.Trouble.SignInRefused
+                else -> ServerAnswers.serverOf(library.serverUrl)?.let(troubles::get)
+            }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Whether the server refused the progress account's sign-in, so progress has stopped syncing. */
+    val syncSignInRefused: StateFlow<Boolean> =
+        combine(signInGuard.refused, authRepository.syncAccount) { _, account -> signInGuard.refuses(account) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val account: StateFlow<NextcloudCredentials?> = authRepository.credentials
 

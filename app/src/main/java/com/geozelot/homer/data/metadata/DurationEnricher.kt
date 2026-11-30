@@ -2,6 +2,7 @@ package com.geozelot.homer.data.metadata
 
 import android.util.Log
 import com.geozelot.homer.data.auth.CredentialStore
+import com.geozelot.homer.data.auth.NextcloudCredentials
 import com.geozelot.homer.data.db.dao.AudioFileDao
 import com.geozelot.homer.data.db.dao.BookDao
 import com.geozelot.homer.data.db.dao.ChapterDao
@@ -11,6 +12,7 @@ import com.geozelot.homer.data.db.entity.bookTotalDurationMs
 import com.geozelot.homer.data.download.DownloadStorage
 import com.geozelot.homer.data.net.NetworkMonitor
 import com.geozelot.homer.data.net.ServerAnswers
+import com.geozelot.homer.data.net.SignInGuard
 import com.geozelot.homer.data.settings.LibrarySettings
 import com.geozelot.homer.data.webdav.WebDavClient
 import java.util.Collections
@@ -57,6 +59,7 @@ class DurationEnricher @Inject constructor(
     private val librarySettings: LibrarySettings,
     private val networkMonitor: NetworkMonitor,
     private val serverAnswers: ServerAnswers,
+    private val signInGuard: SignInGuard,
     private val downloadStorage: DownloadStorage,
 ) {
     private val scope = CoroutineScope(
@@ -86,6 +89,12 @@ class DurationEnricher @Inject constructor(
 
         /** The server kept failing ([ServerAnswers.troubles]); nothing more was asked of it. */
         SERVER_TROUBLE,
+
+        /**
+         * The server refused the library's sign-in ([SignInGuard]). Nothing changes that but signing
+         * in again, so — unlike a failing server — the pass is not worth holding on to.
+         */
+        SIGN_IN_REFUSED,
     }
 
     /** Fire-and-forget; no-op if this book is already fully measured or being measured. */
@@ -119,7 +128,8 @@ class DurationEnricher @Inject constructor(
         // the "reading tags" line that follows the last file never showed.
         val wanted = bookIds.toHashSet()
         val fileTotal = audioFileDao.bookIdsOfUnmeasuredFiles().count { it in wanted }
-        val server = credentialStore.awaitCredentials()?.serverUrl
+        val library = credentialStore.awaitCredentials()
+        val server = library?.serverUrl
         // Atomic: measure() runs a book's files concurrently, so this is incremented from several
         // coroutines and a plain var would quietly lose counts.
         val filesDone = AtomicInteger(0)
@@ -139,6 +149,10 @@ class DurationEnricher @Inject constructor(
             if (!networkMonitor.isOnline()) {
                 Log.i(TAG, "measureAll: offline after $index/${bookIds.size} books, stopping")
                 return MeasureOutcome.OFFLINE
+            }
+            if (signInGuard.refuses(library)) {
+                Log.i(TAG, "measureAll: the server refused the sign-in; stopping after $index/${bookIds.size} books")
+                return MeasureOutcome.SIGN_IN_REFUSED
             }
             if (server != null && !serverAnswers.worthAsking(server)) {
                 Log.i(TAG, "measureAll: the server is failing; stopping after $index/${bookIds.size} books")
@@ -230,7 +244,7 @@ class DurationEnricher @Inject constructor(
                             // only wait out its timeout and be discarded, so stop claiming files
                             // and let a later pass resume — unless this one is on the device, in
                             // which case the network was never in the path at all.
-                            if (localUri == null && !serverUsable(url)) return@withPermit
+                            if (localUri == null && !serverUsable(url, credentials)) return@withPermit
                             val measured = measureFile(url, file.sizeBytes, probeSlot, state)
 
                             if (measured.durationMs != null) {
@@ -282,7 +296,7 @@ class DurationEnricher @Inject constructor(
                 val url = tagFile?.let {
                     tagLocal?.toString() ?: webDavClient.urlFor(credentials, libraryRoot, it.relativePath).toString()
                 }
-                if (url != null && tagLocal == null && !serverUsable(url)) tagReadSkipped = true
+                if (url != null && tagLocal == null && !serverUsable(url, credentials)) tagReadSkipped = true
                 if (url != null && !tagReadSkipped) {
                     coroutineContext.ensureActive()
                     tagReadRan = true
@@ -387,7 +401,8 @@ class DurationEnricher @Inject constructor(
      * Whether reading from the server is worth trying: the phone is online and the server is not in
      * the middle of failing every request.
      */
-    private fun serverUsable(url: String): Boolean = networkMonitor.isOnline() && serverAnswers.worthAsking(url)
+    private fun serverUsable(url: String, credentials: NextcloudCredentials): Boolean =
+        networkMonitor.isOnline() && serverAnswers.worthAsking(url) && !signInGuard.refuses(credentials)
 
     /**
      * The shared tallies for one book's concurrent measure pass.

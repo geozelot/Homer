@@ -248,12 +248,14 @@ class LibraryIndexWorker @AssistedInject constructor(
                     DurationEnricher.MeasureOutcome.DONE -> Unit
                     DurationEnricher.MeasureOutcome.OFFLINE -> Log.i(TAG, "lengths pass stopped: offline")
                     DurationEnricher.MeasureOutcome.SERVER_TROUBLE -> Log.i(TAG, "lengths pass stopped: the server is failing")
+                    DurationEnricher.MeasureOutcome.SIGN_IN_REFUSED -> Log.i(TAG, "lengths pass dropped: the server refused the sign-in")
                 }
                 // A server that is failing would only fail the publish too.
-                if (outcome == DurationEnricher.MeasureOutcome.SERVER_TROUBLE) {
-                    held = true
-                } else {
-                    publish(appContext.getString(R.string.index_notification_publishing))
+                when (outcome) {
+                    DurationEnricher.MeasureOutcome.SERVER_TROUBLE -> held = true
+                    // Nothing to publish with: the same refused sign-in would carry it.
+                    DurationEnricher.MeasureOutcome.SIGN_IN_REFUSED -> Unit
+                    else -> publish(appContext.getString(R.string.index_notification_publishing))
                 }
             }
         }

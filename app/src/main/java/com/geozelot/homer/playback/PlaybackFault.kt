@@ -19,6 +19,12 @@ sealed interface PlaybackFault {
     /** The server refused Homer's sign-in (HTTP 401 or 403). */
     data object SignIn : PlaybackFault
 
+    /**
+     * The server is turning this network away (HTTP 429): Nextcloud's brute-force protection, after
+     * too many failed sign-ins from the address. Retrying sooner only adds to it.
+     */
+    data object Throttled : PlaybackFault
+
     /** The file is not on the server, or not where the library says it is (HTTP 404 or 410). */
     data object Missing : PlaybackFault
 
@@ -41,6 +47,7 @@ sealed interface PlaybackFault {
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> when (val code = httpStatus(error)) {
                 401, 403 -> SignIn
                 404, 410 -> Missing
+                429 -> Throttled
                 null -> Server(0)
                 else -> Server(code)
             }

@@ -28,6 +28,7 @@ import com.geozelot.homer.data.db.entity.DownloadStatus
 import com.geozelot.homer.data.db.entity.PlaybackStateEntity
 import com.geozelot.homer.data.download.DownloadManager
 import com.geozelot.homer.data.metadata.DurationEnricher
+import com.geozelot.homer.data.net.SignInGuard
 import com.geozelot.homer.data.settings.PlaybackSettings
 import com.geozelot.homer.data.settings.SLEEP_EXTEND_OFF
 import com.geozelot.homer.data.storage.LocalMirror
@@ -140,6 +141,7 @@ class PlaybackConnection @Inject constructor(
     private val localMirror: LocalMirror,
     private val sleepNotifier: SleepTimerNotifier,
     private val resumePull: ResumePull,
+    private val signInGuard: SignInGuard,
 ) {
     // A handler so an unhandled error in a fire-and-forget launch (e.g. a DAO write hitting a
     // constraint after a concurrent scan pruned the row) is logged, not propagated to the
@@ -764,6 +766,9 @@ class PlaybackConnection @Inject constructor(
     /** Re-prepares the current media after a playback error (e.g. a connection was restored). */
     fun retry() {
         val c = controller ?: return
+        // A Retry is somebody asking again on purpose: a sign-in refused earlier gets one more try
+        // instead of being answered from memory.
+        signInGuard.forgetRefusals()
         playbackFault = null
         c.prepare()
         c.play()

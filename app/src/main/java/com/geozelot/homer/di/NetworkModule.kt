@@ -3,6 +3,7 @@ package com.geozelot.homer.di
 import com.geozelot.homer.data.auth.AuthInterceptor
 import com.geozelot.homer.data.net.CertPinningInterceptor
 import com.geozelot.homer.data.net.ServerAnswers
+import com.geozelot.homer.data.net.SignInGuard
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -44,6 +45,7 @@ object NetworkModule {
     fun provideAuthedClient(
         serverAnswers: ServerAnswers,
         authInterceptor: AuthInterceptor,
+        signInGuard: SignInGuard,
         certPinningInterceptor: CertPinningInterceptor,
     ): OkHttpClient =
         OkHttpClient.Builder()
@@ -52,6 +54,9 @@ object NetworkModule {
             // and with a pinning refusal counted as no answer at all.
             .addInterceptor(serverAnswers)
             .addInterceptor(authInterceptor)
+            // After the sign-in is attached, so it sees the one each request really carries; inside
+            // the recorder, which skips the refusals it answers without asking.
+            .addInterceptor(signInGuard)
             // Network interceptor: needs the TLS handshake to read/verify the server certificate.
             .addNetworkInterceptor(certPinningInterceptor)
             .connectTimeout(30, TimeUnit.SECONDS)

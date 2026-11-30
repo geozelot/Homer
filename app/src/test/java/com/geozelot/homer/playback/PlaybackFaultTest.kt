@@ -25,6 +25,11 @@ class PlaybackFaultTest {
     }
 
     @Test
+    fun `a network turned away is its own fault, not a server error`() {
+        assertEquals(PlaybackFault.Throttled, PlaybackFault.of(error(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, "Response code: 429")))
+    }
+
+    @Test
     fun `a bad status whose code cannot be read is still a server error`() {
         assertEquals(PlaybackFault.Server(0), PlaybackFault.of(error(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)))
     }

@@ -80,6 +80,7 @@ fun LibrarySyncScreen(
     val libraryIsShare by viewModel.libraryIsShare.collectAsStateWithLifecycle()
     val standing by viewModel.standing.collectAsStateWithLifecycle()
     val syncAccount by viewModel.syncAccount.collectAsStateWithLifecycle()
+    val syncRefused by viewModel.syncSignInRefused.collectAsStateWithLifecycle()
     val progressSync by viewModel.progressSyncEnabled.collectAsStateWithLifecycle()
     val bookCount by viewModel.bookCount.collectAsStateWithLifecycle()
     val indexActivity by viewModel.indexActivity.collectAsStateWithLifecycle()
@@ -153,10 +154,11 @@ fun LibrarySyncScreen(
                 )
             } ?: stringResource(R.string.lib_progress_device),
             detail = stringResource(
-                if (progressAccount != null) {
-                    R.string.lib_progress_desc_account
-                } else {
-                    R.string.lib_progress_desc_device
+                when {
+                    // Said where the account is, since changing it is how to sign in again.
+                    progressAccount != null && syncRefused -> R.string.lib_progress_refused
+                    progressAccount != null -> R.string.lib_progress_desc_account
+                    else -> R.string.lib_progress_desc_device
                 },
             ),
             onChange = { onChange(SetupEntry.PROGRESS) },
