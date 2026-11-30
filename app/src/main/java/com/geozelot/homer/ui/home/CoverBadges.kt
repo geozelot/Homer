@@ -95,8 +95,14 @@ internal enum class BadgeSize(
     /** The bottom corner of a grid card — a duration, and no glyph to make legible. */
     MEDIUM(15.dp, 12.sp, 14.sp, 8.dp, 13.dp, 4.dp, 4.dp, 0.55f),
 
-    /** A list row's cover, which has room for one glyph in one corner and nothing else. */
-    SMALL(11.dp, 10.sp, 12.sp, 4.dp, 7.dp, 2.dp, 2.dp, 0.55f),
+    /**
+     * A list row's cover, which has room for one glyph in one corner and nothing else.
+     *
+     * The glyph is drawn at 14dp, not the 11dp it started at: the tick sits inside its icon's own
+     * margins, and at 11dp it came out a few pixels wide — barely there on a high-density screen.
+     * The padding is trimmed to match, so the larger mark takes hardly more of the cover.
+     */
+    SMALL(14.dp, 10.sp, 12.sp, 3.dp, 7.dp, 1.dp, 2.dp, 0.55f),
 }
 
 /** The scrim behind cover furniture: dark enough to read on any artwork, light enough to see through. */

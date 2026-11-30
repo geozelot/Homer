@@ -324,10 +324,15 @@ class LibraryIndexWorker @AssistedInject constructor(
         total: Int,
         detail: String? = null,
     ): ForegroundInfo {
+        // What Homer is doing is the title, and how far it has got is the line under it. The title
+        // used to be "Homer" — which the system prints above every notification anyway — and a
+        // detail line replaced the action outright, so a measure pass read "Book 3 of 147 · 45 of
+        // 60 files…" with nothing to say what was being counted.
+        val progress = detail ?: if (total > 0) "$done/$total" else null
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle(appContext.getString(R.string.app_name))
-            .setContentText(detail ?: if (total > 0) "$text ${done}/$total" else text)
+            .setContentTitle(text)
+            .apply { progress?.let(::setContentText) }
             .setOngoing(true)
             .setProgress(total, done, total == 0)
             .build()

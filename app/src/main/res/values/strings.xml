@@ -808,7 +808,7 @@
     <string name="storage_channel_name">Storage</string>
     <string name="index_notification_scanning">Scanning library…</string>
     <string name="index_notification_covers">Fetching covers…</string>
-    <string name="index_notification_lengths">Measuring lengths</string>
+    <string name="index_notification_lengths">Measuring lengths…</string>
     <string name="index_notification_publishing">Updating shared library…</string>
     <string name="migration_phase_downloads">Moving downloads</string>
     <string name="migration_phase_covers">Moving covers</string>

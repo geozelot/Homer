@@ -69,8 +69,9 @@ class StorageMigrationWorker @AssistedInject constructor(
     private fun foregroundInfo(text: String, done: Int, total: Int): ForegroundInfo {
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(appContext.getString(R.string.app_name))
-            .setContentText(if (total > 0) "$text $done/$total" else text)
+            // What it is doing as the title, as the library's notification does; the count under it.
+            .setContentTitle(text)
+            .apply { if (total > 0) setContentText("$done/$total") }
             .setOngoing(true)
             .setProgress(total, done, total == 0)
             .build()

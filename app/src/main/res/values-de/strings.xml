@@ -773,7 +773,7 @@
     <string name="storage_channel_name">Speicher</string>
     <string name="index_notification_scanning">Bibliothek wird durchsucht…</string>
     <string name="index_notification_covers">Cover werden geholt…</string>
-    <string name="index_notification_lengths">Längen werden gemessen</string>
+    <string name="index_notification_lengths">Längen werden gemessen…</string>
     <string name="index_notification_publishing">Geteilte Bibliothek wird aktualisiert…</string>
     <string name="migration_phase_downloads">Downloads werden verschoben</string>
     <string name="migration_phase_covers">Cover werden verschoben</string>
