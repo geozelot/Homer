@@ -352,9 +352,13 @@ class SetupViewModel @Inject constructor(
         applyDecision(action)
     }
 
-    /** Goes ahead with whatever [take] or [createLibrary] held back. */
-    fun confirmPending() {
-        val pending = _state.value.pending ?: return
+    /**
+     * Goes ahead with [pending], the question [take] or [createLibrary] held back to ask.
+     *
+     * Told which question is being answered rather than reading it back out of the state: the
+     * dialog's own dismissal clears it, and read afterwards there was nothing left to go ahead with.
+     */
+    fun confirmPending(pending: PendingConfirm) {
         _state.update { it.copy(pending = null) }
         when (pending) {
             PendingConfirm.MERGE -> applyDecision(SetupAction.USE_SHARED_INDEX)

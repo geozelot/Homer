@@ -154,7 +154,7 @@ fun SetupFlow(
                 )
             },
             confirmLabel = stringResource(R.string.action_continue),
-            onConfirm = viewModel::confirmPending,
+            onConfirm = { viewModel.confirmPending(pending) },
             onDismiss = viewModel::dismissPending,
         )
     }

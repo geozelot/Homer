@@ -541,7 +541,10 @@ fun ConfirmDialog(
         title = { Text(title) },
         text = { Text(body, color = Muted, fontSize = 13.sp, lineHeight = 19.sp) },
         confirmButton = {
-            HomerTextButton(onClick = { onDismiss(); onConfirm() }) { Text(confirmLabel) }
+            // The action first, then the dialog closes. The other way round, a caller whose dismiss
+            // clears the very question being answered — the setup flow's "merge with the library
+            // that's here?" — found nothing left to confirm, and Continue did nothing at all.
+            HomerTextButton(onClick = { onConfirm(); onDismiss() }) { Text(confirmLabel) }
         },
         dismissButton = {
             HomerTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
