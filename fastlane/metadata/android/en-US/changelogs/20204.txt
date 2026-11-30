@@ -1,0 +1,5 @@
+Your place follows you between devices more reliably. Before resuming a book paused for a while, Homer asks your other devices where you are — also from the notification, a headset or the car — and positions saved offline are sent once you are back online.
+
+A server error is reported as one, and measuring waits for the server instead of recording wrong lengths.
+
+The Currently listening panel follows your finger, and search results open on the first tap.

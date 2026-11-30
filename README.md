@@ -197,8 +197,10 @@ Homer works in its own app storage and needs no storage permission. What it asks
 
 ## What's new
 
-**2.2.3** brings Homer to F-Droid as the very same APK you get here, and the updater now says
-plainly that it fetches updates from GitHub. **2.2** added booklets, several authors per book,
+**2.2.4** keeps your place in step between devices — also when you resume from a headset, the car
+or the lock screen — reports a failing server as one, and lets the Currently listening panel follow
+your finger. **2.2.3** brings Homer to F-Droid as the very same APK you get here, and the updater now
+says plainly that it fetches updates from GitHub. **2.2** added booklets, several authors per book,
 sorting by surname with a jump-to-letter lane, a display size of Homer's own and ignored folders.
 
 Every release is described in [CHANGELOG.md](CHANGELOG.md) and listed on the

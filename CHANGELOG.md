@@ -3,12 +3,37 @@
 What changed in each release of Homer, newest first. Every release, with its APK, is on the
 [releases page](https://github.com/geozelot/Homer/releases).
 
-**Betas** run under one moving tag — `v2.2.0-BETA` was the last — replaced by each build rather than
+**Betas** run under one moving tag — `v2.2.4-BETA` was the last — replaced by each build rather than
 added to, so there is one pre-release to follow. Its title carries the actual build
 (`2.2.0-BETA.117`) while the APK keeps a stable name, and the in-app updater offers betas only to
 devices on the *Betas too* channel. A beta belongs to the release it leads up to, never the one
 behind it: `2.1.0-BETA.90` ranks below `2.1.0`, so once 2.1 shipped, its beta tag was spent and the
 next one had to name the release it was working towards.
+
+## 2.2.4
+
+Your place in a book keeps up with you between devices, and a server in trouble is called by its
+name.
+
+- **Where you left off.** Before resuming a book paused for a while, Homer asks your other devices
+  where you are and moves there — from the app, and now also from the notification, a headset, the
+  car or the lock screen. A device that was only paused no longer overwrites what you listened to
+  elsewhere, and positions saved while you were offline are sent once there is a connection again,
+  whether or not Homer is still open.
+- **A server in trouble.** An error from your server is reported as one, with its code, rather than
+  as "can't reach the server". While it keeps failing, measuring stops instead of recording books
+  as having no length or genre, tries again after a short rest, and picks up where it left off once
+  the server answers.
+- **Measuring.** Books in ignored folders are left alone, a file that is gone from the server no
+  longer stays "unmeasured" for ever, one broken file no longer holds up the rest, and the count
+  reaches its end. The notification says what Homer is doing — scanning, fetching covers,
+  measuring — and not only how far it has got.
+- **Currently listening** follows your finger: it folds as you scroll into the library and opens as
+  you pull down at the top, and stays wherever you leave it.
+- **Search.** A tap on a result opens it right away and keeps what you typed as a filter; a tap on
+  a result's author or series shows all of it.
+- **Smaller things.** The offline mark is back on list covers, as a tick, and larger; a sign-in
+  screen can no longer be left stuck on "connecting"; the diagnostics log is far shorter.
 
 ## 2.2.3
 

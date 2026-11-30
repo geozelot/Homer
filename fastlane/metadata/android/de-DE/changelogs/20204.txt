@@ -1,0 +1,5 @@
+Deine Position folgt dir zuverlässiger von Gerät zu Gerät. Bevor Homer ein länger pausiertes Buch fortsetzt, fragt es deine anderen Geräte, wo du bist – auch aus der Benachrichtigung, vom Headset oder im Auto –, und offline gespeicherte Positionen gehen raus, sobald du online bist.
+
+Ein Serverfehler wird als solcher gemeldet, und das Messen wartet auf den Server, statt falsche Längen zu speichern.
+
+„Gerade am Hören“ folgt deinem Finger, Suchergebnisse öffnen beim ersten Tippen.
