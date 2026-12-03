@@ -3,12 +3,29 @@
 What changed in each release of Homer, newest first. Every release, with its APK, is on the
 [releases page](https://github.com/geozelot/Homer/releases).
 
-**Betas** run under one moving tag — `v2.2.4-BETA` was the last — replaced by each build rather than
+**Betas** run under one moving tag — `v2.2.5-BETA` was the last — replaced by each build rather than
 added to, so there is one pre-release to follow. Its title carries the actual build
 (`2.2.0-BETA.117`) while the APK keeps a stable name, and the in-app updater offers betas only to
 devices on the *Betas too* channel. A beta belongs to the release it leads up to, never the one
 behind it: `2.1.0-BETA.90` ranks below `2.1.0`, so once 2.1 shipped, its beta tag was spent and the
 next one had to name the release it was working towards.
+
+## 2.2.5
+
+A follow-up for a server that turns your network away.
+
+- **"Merge with the library that's here?"** — Continue does what it says. Opening a different
+  library while this device already had books stopped at that question and went no further, and so
+  did offering this device's books as a new library.
+- **A refused sign-in stops being sent.** When your server refuses Homer's sign-in — an app password
+  removed in Nextcloud, a share link whose password changed — Homer no longer sends it again with
+  every request. Each of those only made Nextcloud's brute-force protection slow down every request
+  from your network, correct passwords included, until it turned the network away altogether. Homer
+  says the sign-in was refused, in *Upkeep* and beside the progress account, and asks again when you
+  press Retry, sign in again, or after ten minutes.
+- **A network turned away is called that.** When the server holds your network back after failed
+  sign-ins — from any app or device there — Homer says so instead of "server error 429", and
+  measuring waits five minutes rather than adding to it.
 
 ## 2.2.4
 

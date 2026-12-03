@@ -1,0 +1,3 @@
+"Merge with the library that's here?" — Continue works. Opening a different library while this device already had books did nothing before.
+
+When your server refuses Homer's sign-in, Homer stops sending it with every request and says so. Sent again and again, it only got your whole network slowed down by Nextcloud's brute-force protection. A server holding your network back after failed sign-ins is now named as such, not as a server error.
