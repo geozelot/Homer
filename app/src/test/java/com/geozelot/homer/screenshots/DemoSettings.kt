@@ -68,6 +68,7 @@ internal object DemoSettings {
         every { standing } returns MutableStateFlow(DemoSettings.standing)
         every { syncAccount } returns MutableStateFlow(DemoSettings.account)
         every { progressSyncEnabled } returns MutableStateFlow(true)
+        every { syncSignInRefused } returns MutableStateFlow(false)
         every { indexActivity } returns MutableStateFlow(IndexActivity.IDLE)
         every { ruleWriteFailed } returns MutableStateFlow(false)
         every { pinningBlocked } returns MutableStateFlow(null)
