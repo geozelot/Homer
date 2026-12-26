@@ -5,6 +5,7 @@ import com.geozelot.homer.data.auth.CredentialStore
 import com.geozelot.homer.data.auth.NextcloudCredentials
 import com.geozelot.homer.data.db.dao.AudioFileDao
 import com.geozelot.homer.data.db.dao.BookDao
+import com.geozelot.homer.data.db.dao.BookmarkDao
 import com.geozelot.homer.data.db.dao.ChapterDao
 import com.geozelot.homer.data.db.entity.ChapterEntity
 import com.geozelot.homer.data.db.entity.ChapterTier
@@ -50,6 +51,7 @@ class DurationEnricher @Inject constructor(
     private val bookDao: BookDao,
     private val audioFileDao: AudioFileDao,
     private val chapterDao: ChapterDao,
+    private val bookmarkDao: BookmarkDao,
     private val credentialStore: CredentialStore,
     private val webDavClient: WebDavClient,
     private val durationExtractor: DurationExtractor,
@@ -118,7 +120,15 @@ class DurationEnricher @Inject constructor(
      * library in turn, seven seconds and a failed player each, and record every one of them as
      * having no genre.
      */
-    suspend fun measureAll(bookIds: List<String>, onProgress: suspend (MeasureProgress) -> Unit): MeasureOutcome {
+    suspend fun measureAll(
+        bookIds: List<String>,
+        /**
+         * Books whose "no chapters" is to be asked again: read for chapters as if never read, even
+         * though a settled tier is otherwise final. See [BookDao.idsChapterlessSingleFile].
+         */
+        recheckChapters: Set<String> = emptySet(),
+        onProgress: suspend (MeasureProgress) -> Unit,
+    ): MeasureOutcome {
         // Files as well as books. A "book" here can be a 1020-file complete edition, so book-level
         // progress alone sat on "1 of 226" for the whole of it — which reads as a hang, and was
         // reported as one. Books alone say how much is left; files say that something is moving.
@@ -162,7 +172,7 @@ class DurationEnricher @Inject constructor(
             // book that needed just a tag read, and sat on the previous book while the first file
             // of the next one was still being read.
             publish(index + 1)
-            measure(bookId) {
+            measure(bookId, recheckChapters = bookId in recheckChapters) {
                 filesDone.incrementAndGet()
                 publish(index + 1)
             }
@@ -173,7 +183,11 @@ class DurationEnricher @Inject constructor(
     }
 
     /** The measurement itself. Suspends until this book is done; no-op if it is already in hand. */
-    private suspend fun measure(bookId: String, onFileDone: suspend () -> Unit = {}) {
+    private suspend fun measure(
+        bookId: String,
+        recheckChapters: Boolean = false,
+        onFileDone: suspend () -> Unit = {},
+    ) {
         if (!inFlight.add(bookId)) return
         try {
             val credentials = credentialStore.awaitCredentials() ?: return
@@ -191,8 +205,14 @@ class DurationEnricher @Inject constructor(
             val needsLanguage = book?.language == null && !metadataTried
             // Embedded chapters only apply to single-file books (a multi-file book's file list
             // already is its chapter list). Extract once, when the tier is still undetermined.
-            val needsChapters = files.size == 1 && !metadataTried &&
-                (book?.chapterTier ?: ChapterTier.UNDETERMINED) == ChapterTier.UNDETERMINED
+            //
+            // Or when asked to look again at a book recorded as having none — read at the moment of
+            // measuring, so an import that wrote "none" back during the pass cannot make it skip.
+            val tier = book?.chapterTier ?: ChapterTier.UNDETERMINED
+            val needsChapters = files.size == 1 && (
+                (!metadataTried && tier == ChapterTier.UNDETERMINED) ||
+                    (recheckChapters && tier == ChapterTier.NONE)
+                )
             val missing = files.filter { it.durationMs == null && !it.durationAttempted }
             if (missing.isEmpty() && !needsGenre && !needsLanguage && !needsChapters) return
 
@@ -371,10 +391,18 @@ class DurationEnricher @Inject constructor(
                 }
                 // A failed read settles nothing: the tier stays undetermined and the next pass asks again.
                 if (chplTrusted) {
-                    chapterDao.replaceForBook(
-                        bookId,
-                        marks.mapIndexed { i, m -> ChapterEntity(bookId = bookId, sortIndex = i, title = m.title, startMs = m.startMs) },
-                    )
+                    // Somebody's cuts outrank the tags, as they do on import (FacetMapping.chapterEntities):
+                    // the tier still records what the tags hold, but the chapter list stays theirs. A
+                    // list that is there although the tags never gave one is cuts from the shared index,
+                    // which live only in that table; cuts made here are bookmarks.
+                    val cutByHand = bookmarkDao.hasCuts(bookId) ||
+                        (tier != ChapterTier.EMBEDDED && tier != ChapterTier.SIDECAR && chapterDao.findForBook(bookId).isNotEmpty())
+                    if (!cutByHand) {
+                        chapterDao.replaceForBook(
+                            bookId,
+                            marks.mapIndexed { i, m -> ChapterEntity(bookId = bookId, sortIndex = i, title = m.title, startMs = m.startMs) },
+                        )
+                    }
                     bookDao.updateChapterTier(bookId, if (marks.isNotEmpty()) ChapterTier.EMBEDDED else ChapterTier.NONE)
                     if (marks.isNotEmpty()) Log.i(TAG, "book $bookId: ${marks.size} embedded chapters")
                 }

@@ -66,6 +66,22 @@ class ChplTest {
     }
 
     @Test
+    fun `mp4v2's 32-bit count is read whole`() {
+        // mp4v2 writes version 1 with a reserved byte and then a 32-bit count, which can pass 255.
+        // Read as FFmpeg reads it — one byte, at offset 8 — 300 chapters came out as 44.
+        val out = ByteArrayOutputStream()
+        out.write(byteArrayOf(1, 0, 0, 0))      // version 1, flags
+        out.write(0)                            // reserved
+        out.write(byteArrayOf(0, 0, 0x01, 0x2C)) // 300
+        repeat(300) { n ->
+            val start100ns = n * 60_000L * 10_000L
+            for (shift in 56 downTo 0 step 8) out.write(((start100ns shr shift) and 0xFF).toInt())
+            out.write(0)                        // no title
+        }
+        assertEquals(300, parseChplPayload(out.toByteArray()).size)
+    }
+
+    @Test
     fun `a box cut short keeps the chapters before the cut`() {
         val whole = ffmpeg(Chapter(0, "One"), Chapter(60_000, "Two"))
         val marks = parseChplPayload(whole.copyOf(whole.size - 2))

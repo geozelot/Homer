@@ -16,6 +16,7 @@ import com.geozelot.homer.R
 import com.geozelot.homer.data.db.dao.BookDao
 import com.geozelot.homer.data.metadata.CoverEnricher
 import com.geozelot.homer.data.metadata.DurationEnricher
+import com.geozelot.homer.data.settings.LibrarySettings
 import com.geozelot.homer.data.sync.facet.LibraryIndexRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -45,6 +46,7 @@ class LibraryIndexWorker @AssistedInject constructor(
     private val passes: IndexPassStore,
     private val maintenance: LibraryMaintenance,
     private val ignoredFolders: IgnoredFolders,
+    private val librarySettings: LibrarySettings,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
@@ -212,11 +214,22 @@ class LibraryIndexWorker @AssistedInject constructor(
                 // and measuring them read their files off the server anyway, and kept the pass and
                 // its count going for books the library did not show.
                 val ignored = ignoredFolders.folders.first()
-                val pending = bookDao.idsWithPendingProbe().filterNot { IgnoredFolders.covers(ignored, it) }
-                Log.i(TAG, "measuring lengths for ${pending.size} book(s)")
+                // Books recorded as having no chapters, to be read again: all of them on a deep pass —
+                // that is what asking again means — and, once after updating to 2.2.6, the M4Bs the
+                // broken chpl reader settled wrongly, so their chapters come back without anybody
+                // having to know to ask.
+                val repairDone = librarySettings.chapterRepairDone.first()
+                val recheck = when {
+                    request.deep -> bookDao.idsChapterlessSingleFile()
+                    !repairDone -> bookDao.idsChapterlessMp4()
+                    else -> emptyList()
+                }.filterNot { IgnoredFolders.covers(ignored, it) }.toSet()
+                val pending = (bookDao.idsWithPendingProbe() + recheck).distinct().sorted()
+                    .filterNot { IgnoredFolders.covers(ignored, it) }
+                Log.i(TAG, "measuring lengths for ${pending.size} book(s)" + if (recheck.isEmpty()) "" else ", ${recheck.size} for chapters again")
                 report(request.pass)
                 var lastMeasureNotifyMs = 0L
-                val outcome = durationEnricher.measureAll(pending) { p ->
+                val outcome = durationEnricher.measureAll(pending, recheck) { p ->
                     val now = System.currentTimeMillis()
                     // The final update always lands. It used to be "every file is done", which a
                     // pass that also reads tags reaches long before its last book — and from then on
@@ -256,6 +269,11 @@ class LibraryIndexWorker @AssistedInject constructor(
                     // Nothing to publish with: the same refused sign-in would carry it.
                     DurationEnricher.MeasureOutcome.SIGN_IN_REFUSED -> Unit
                     else -> publish(appContext.getString(R.string.index_notification_publishing))
+                }
+                // Only once every book has been through: a pass stopped part-way asks again next time,
+                // and a book read already has left the set by then.
+                if (outcome == DurationEnricher.MeasureOutcome.DONE && !repairDone) {
+                    librarySettings.setChapterRepairDone(true)
                 }
             }
         }

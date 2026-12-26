@@ -60,7 +60,6 @@ class LibraryRepository @Inject constructor(
     suspend fun rearmDurations() {
         audioFileDao.resetDurationAttempted()
         bookDao.resetMetadataAttempted()
-        bookDao.rearmChapterless()
     }
 
     private val _scanState = MutableStateFlow<ScanState>(ScanState.Idle)

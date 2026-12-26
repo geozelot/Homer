@@ -19,6 +19,10 @@ interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE kind = 'cut' ORDER BY bookId, positionMs")
     suspend fun allCuts(): List<BookmarkEntity>
 
+    /** Whether this device holds cuts of its own for [bookId]. */
+    @Query("SELECT EXISTS(SELECT 1 FROM bookmarks WHERE bookId = :bookId AND kind = 'cut')")
+    suspend fun hasCuts(bookId: String): Boolean
+
     /**
      * Chapter cuts made since [since]. Cuts ride corrections.json, so a new one is unpublished work.
      *

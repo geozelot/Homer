@@ -917,6 +917,15 @@ class HomeViewModel @Inject constructor(
         if (ignored.isEmpty()) ids.size else ids.count { !IgnoredFolders.covers(ignored, it) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
+    /**
+     * How many single-file books are recorded as having no chapters — books the deep lengths pass
+     * reads again, so the row offering it has something to do even with every length known.
+     */
+    val chapterlessCount: StateFlow<Int> =
+        combine(bookDao.observeIdsChapterlessSingleFile(), ignoredFolderStore.folders) { ids, ignored ->
+            if (ignored.isEmpty()) ids.size else ids.count { !IgnoredFolders.covers(ignored, it) }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     /** How many books still have no cached art — the artwork row's completeness. */
     val artlessCount: StateFlow<Int> = bookDao.observeCountWithoutArt()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)

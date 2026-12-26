@@ -479,7 +479,10 @@ class LibraryIndexRepository @Inject constructor(
             // that made the edit already holds the correction's stamp — so it is compared on its
             // own. Only for books with cuts in play, which are few: a chapter read per book would
             // cost what the bulk reads above exist to save.
-            val chapters = if (d?.chapterTier != null || cut || uncut) FacetMapping.chapterEntities(id, d, corrections.books[id]) else null
+            // Not when the index says "none" about a book whose chapters were found here and are not
+            // published yet: the tier keeps them (FacetMapping.importedTier), and so does the list.
+            val tagChapters = d?.chapterTier != null && !FacetMapping.keepsLocalChapters(d.chapterTier, existing?.chapterTier)
+            val chapters = if (tagChapters || cut || uncut) FacetMapping.chapterEntities(id, d, corrections.books[id]) else null
             val cutsMoved = (cut || uncut) && chapters != null &&
                 chapters.map { it.title to it.startMs } != chapterDao.findForBook(id).map { it.title to it.startMs }
 

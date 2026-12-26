@@ -8,6 +8,8 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import com.geozelot.homer.data.db.dao.BookDao
+import com.geozelot.homer.data.settings.LibrarySettings
 import com.geozelot.homer.data.settings.PlaybackSettings
 import com.geozelot.homer.data.sync.facet.LibraryPolicyRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -44,6 +46,8 @@ class LibraryIndexManager @Inject constructor(
     private val passes: IndexPassStore,
     private val maintenance: LibraryMaintenance,
     private val policy: LibraryPolicyRepository,
+    private val librarySettings: LibrarySettings,
+    private val bookDao: BookDao,
 ) {
     private val workManager = WorkManager.getInstance(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -65,6 +69,26 @@ class LibraryIndexManager @Inject constructor(
             .distinctUntilChanged()
             .onEach { (requested, infos, wifiOnly) -> reconcile(requested, infos, wifiOnly) }
             .launchIn(scope)
+
+        scope.launch { repairChaptersOnce() }
+    }
+
+    /**
+     * Once after updating to 2.2.6: a lengths pass to read again the M4B books whose chapters the
+     * broken `chpl` reader missed. Their "no chapters" was settled for good, and nothing told anybody
+     * that asking again would help. The pass itself does the reading and records that it is done
+     * (see LibraryIndexWorker); here it is only asked for, on a device that maintains the library —
+     * the one whose answer the others read from the shared index.
+     */
+    private suspend fun repairChaptersOnce() {
+        if (librarySettings.chapterRepairDone.first()) return
+        if (!maintenance.maintainsNow()) return
+        if (bookDao.idsChapterlessMp4().isEmpty()) {
+            librarySettings.setChapterRepairDone(true)
+            return
+        }
+        Log.i(TAG, "asking for a lengths pass to read the chapters of M4B books recorded as having none")
+        request(IndexPass.LENGTHS)
     }
 
     /** [books]/[bookTotal] are only meaningful for [IndexPass.LENGTHS]; zero elsewhere. */

@@ -201,6 +201,17 @@ class LibrarySettings @Inject constructor(
         context.settingsDataStore.edit { it[KEY_PROGRESS_SYNC] = value }
     }
 
+    /**
+     * Whether the M4B books the broken `chpl` reader recorded as having no chapters have been read
+     * again (2.2.6). Set by the first lengths pass that finishes doing so on a maintaining device.
+     */
+    val chapterRepairDone: Flow<Boolean> =
+        context.settingsDataStore.data.map { it[KEY_CHAPTER_REPAIR_DONE] ?: false }
+
+    suspend fun setChapterRepairDone(value: Boolean) {
+        context.settingsDataStore.edit { it[KEY_CHAPTER_REPAIR_DONE] = value }
+    }
+
     /** Use the shared library catalog + cover cache at the library root's `.homer/`. */
     val sharedCatalogEnabled: Flow<Boolean> =
         context.settingsDataStore.data.map { it[KEY_SHARED_CATALOG] ?: false }
@@ -630,6 +641,7 @@ class LibrarySettings @Inject constructor(
         val KEY_PATH_TEMPLATES_AT = longPreferencesKey("library_path_templates_at")
         val KEY_CORRECTIONS_PUBLISHED_AT = longPreferencesKey("corrections_published_at")
         val KEY_PROGRESS_SYNC = booleanPreferencesKey("progress_sync_enabled")
+        val KEY_CHAPTER_REPAIR_DONE = booleanPreferencesKey("chapter_repair_done_2_2_6")
         val KEY_SHARED_CATALOG = booleanPreferencesKey("shared_catalog_enabled")
         val KEY_LIBRARY_WRITABLE = booleanPreferencesKey("library_writable")
         val KEY_LIBRARY_OWNED = booleanPreferencesKey("library_owned")

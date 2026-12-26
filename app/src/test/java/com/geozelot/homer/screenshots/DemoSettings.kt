@@ -60,6 +60,7 @@ internal object DemoSettings {
         every { customStoragePath } returns MutableStateFlow(null)
         every { readsSharedIndex } returns MutableStateFlow(false)
         every { unmeasuredCount } returns MutableStateFlow(0)
+        every { chapterlessCount } returns MutableStateFlow(0)
         every { artlessCount } returns MutableStateFlow(0)
         every { storageAccessLost } returns MutableStateFlow(false)
 

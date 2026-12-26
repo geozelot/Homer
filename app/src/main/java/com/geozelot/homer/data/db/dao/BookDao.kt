@@ -80,15 +80,55 @@ interface BookDao {
     suspend fun resetMetadataAttempted()
 
     /**
-     * Asks again about the chapters of every book recorded as having none.
+     * The single-file books recorded as having no chapters — the ones a lengths pass can be asked to
+     * read again (see DurationEnricher.measureAll's `recheckChapters`).
      *
-     * "None" is settled for good — a settled tier is never read again — so a reader that got a
-     * format wrong left its books chapterless for good too. That happened: until 2.2.6 the `chpl`
-     * reader looked for its count in the wrong place and found no chapters in any M4B FFmpeg wrote.
-     * The deep pass is the way to ask again, and it now asks this as well.
+     * "None" is settled for good otherwise, so a reader that got a format wrong left its books
+     * chapterless for good too. That happened: until 2.2.6 the `chpl` reader looked for its count in
+     * the wrong place and found no chapters in any M4B FFmpeg wrote.
+     *
+     * Asked again inside the pass rather than by resetting the tier here: an import of the shared
+     * index during the pass writes its "none" back over a reset, and the book was then skipped.
      */
-    @Query("UPDATE books SET chapterTier = ${ChapterTier.UNDETERMINED} WHERE chapterTier = ${ChapterTier.NONE}")
-    suspend fun rearmChapterless()
+    @Query(
+        """
+        SELECT b.id FROM books b
+        WHERE b.chapterTier = ${ChapterTier.NONE}
+        AND (SELECT COUNT(*) FROM audio_files af WHERE af.bookId = b.id) = 1
+        ORDER BY b.id
+        """,
+    )
+    suspend fun idsChapterlessSingleFile(): List<String>
+
+    /** [idsChapterlessSingleFile], watched — what tells the upkeep row it has something to re-check. */
+    @Query(
+        """
+        SELECT b.id FROM books b
+        WHERE b.chapterTier = ${ChapterTier.NONE}
+        AND (SELECT COUNT(*) FROM audio_files af WHERE af.bookId = b.id) = 1
+        """,
+    )
+    fun observeIdsChapterlessSingleFile(): Flow<List<String>>
+
+    /**
+     * [idsChapterlessSingleFile], only the MP4-family files (`.m4b`, `.m4a`, `.mp4`, `.aac`) — the
+     * books the broken `chpl` reader settled wrongly, which updating to 2.2.6 re-reads once by itself.
+     */
+    @Query(
+        """
+        SELECT b.id FROM books b
+        WHERE b.chapterTier = ${ChapterTier.NONE}
+        AND (SELECT COUNT(*) FROM audio_files af WHERE af.bookId = b.id) = 1
+        AND EXISTS (
+            SELECT 1 FROM audio_files af WHERE af.bookId = b.id AND (
+                lower(af.relativePath) LIKE '%.m4b' OR lower(af.relativePath) LIKE '%.m4a'
+                OR lower(af.relativePath) LIKE '%.mp4' OR lower(af.relativePath) LIKE '%.aac'
+            )
+        )
+        ORDER BY b.id
+        """,
+    )
+    suspend fun idsChapterlessMp4(): List<String>
 
     /** Re-arms cover enrichment for books that still have no art (e.g. after enabling online
      *  lookup), without disturbing books that already have a cover. */
@@ -163,9 +203,9 @@ interface BookDao {
      *
      * And a third kind, the same question for chapters: a single-file book whose chapter marks have
      * not been read. That was left to the book being opened, so a book with a genre and its lengths
-     * in hand was never handed to a pass for its chapters — and the deep pass re-arming them (see
-     * [rearmChapterless]) would have asked nobody. It settles the same way: chapters found or none,
-     * or a tag read that recorded its attempt, and the book leaves the set.
+     * in hand was never handed to a pass for its chapters. It settles the same way: chapters found or
+     * none, or a tag read that recorded its attempt, and the book leaves the set. (Books already
+     * recorded as having none are asked again only on request — see [idsChapterlessSingleFile].)
      */
     @Query(
         """

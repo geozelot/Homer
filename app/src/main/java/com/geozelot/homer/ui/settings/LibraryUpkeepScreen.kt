@@ -90,6 +90,7 @@ fun LibraryUpkeepScreen(
     val indexActivity by viewModel.indexActivity.collectAsStateWithLifecycle()
     val wifiOnly by viewModel.wifiOnlyDownloads.collectAsStateWithLifecycle()
     val unmeasured by viewModel.unmeasuredCount.collectAsStateWithLifecycle()
+    val chapterless by viewModel.chapterlessCount.collectAsStateWithLifecycle()
     val serverTrouble by viewModel.serverTrouble.collectAsStateWithLifecycle()
     val artless by viewModel.artlessCount.collectAsStateWithLifecycle()
     val corrections by viewModel.correctionCount.collectAsStateWithLifecycle()
@@ -294,7 +295,11 @@ fun LibraryUpkeepScreen(
                 // A file that failed has no length, so it is counted in `unmeasured`. None
                 // outstanding therefore means there is nothing to re-try, and offering it anyway
                 // buys a pass that reports "measuring lengths for 0 books" and does nothing.
-                enabled = IndexPass.LENGTHS !in queued && unmeasured > 0,
+                //
+                // Unless there are books recorded as having no chapters, which the deep pass reads
+                // again too. A library of M4Bs has every length from the header, so gated on lengths
+                // alone this was disabled for exactly the books it now has something to do for.
+                enabled = IndexPass.LENGTHS !in queued && (unmeasured > 0 || chapterless > 0),
                 onClick = { confirmRecheck = true },
             )
             SettingsDivider()

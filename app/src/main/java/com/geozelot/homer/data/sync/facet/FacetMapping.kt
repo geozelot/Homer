@@ -218,7 +218,7 @@ object FacetMapping {
         customCoverPath = existing?.customCoverPath,
         coverAttempted = existing?.coverAttempted ?: false,
         metadataAttempted = existing?.metadataAttempted ?: false,
-        chapterTier = tierValue(derived?.chapterTier) ?: existing?.chapterTier ?: ChapterTier.UNDETERMINED,
+        chapterTier = importedTier(tierValue(derived?.chapterTier), existing?.chapterTier),
         isMultiFile = structure.isMultiFile,
         fileCount = structure.files.size,
         totalDurationMs = derived?.totalDurationMs ?: existing?.totalDurationMs,
@@ -378,6 +378,27 @@ object FacetMapping {
         ChapterTier.NONE -> "NONE"
         else -> null
     }
+
+    /**
+     * The tier a book has after an import: the index's answer, except that its "none" does not undo
+     * chapters found here.
+     *
+     * Found chapters are the newer word on the same file. A lengths pass reads a book, finds its
+     * chapters and publishes them only when the pass ends — and an import in between, from a cold
+     * start or another device's publish, wrote the index's old "none" over them, so the pass then
+     * published "none" again. That is how the M4B chapters a fixed reader found in 2.2.6 could be
+     * lost on the way to the index.
+     */
+    fun importedTier(imported: Int?, local: Int?): Int = when {
+        imported == ChapterTier.NONE && keepsChapters(local) -> local!!
+        else -> imported ?: local ?: ChapterTier.UNDETERMINED
+    }
+
+    /** Whether an import saying "none" leaves this book's chapter list alone — see [importedTier]. */
+    fun keepsLocalChapters(importedName: String?, local: Int?): Boolean =
+        tierValue(importedName) == ChapterTier.NONE && keepsChapters(local)
+
+    private fun keepsChapters(tier: Int?) = tier == ChapterTier.EMBEDDED || tier == ChapterTier.SIDECAR
 
     /** Null for an unknown or absent name, so a facet from a newer Homer cannot corrupt the row. */
     fun tierValue(name: String?): Int? = when (name) {

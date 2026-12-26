@@ -61,6 +61,10 @@ class Mp4ChapterParser @Inject constructor(
  * is 1; then a one-byte count, and per chapter a 64-bit start in 100 ns units, a one-byte title length
  * and the title in UTF-8. FFmpeg writes version 1 (`mov_write_chpl_tag`), as do most tools that use it.
  *
+ * For version 1 the count is read as the 32-bit number in bytes 5 to 8. That is FFmpeg's one byte
+ * at 8 — it writes bytes 5 to 7 as zeros — and it is also mp4v2's layout (a reserved byte, then a
+ * 32-bit count), which can say more than 255: read as one byte, 300 chapters came out as 44.
+ *
  * The count used to be read at byte 5 whatever the version — where neither layout keeps it. A
  * version 1 box has its count at byte 8, and bytes 5 to 7 are zeros, so every chapter list FFmpeg
  * wrote came back empty and the book was recorded as having no chapters.
@@ -70,13 +74,20 @@ class Mp4ChapterParser @Inject constructor(
 internal fun parseChplPayload(p: ByteArray): List<DurationExtractor.ChapterMark> {
     if (p.size < 5) return emptyList()
     val version = p[0].toInt() and 0xFF
-    var i = 4                       // version + flags
-    if (version != 0) i += 4        // the four bytes FFmpeg skips, and writes as zeros
-    if (i >= p.size) return emptyList()
-    val count = p[i].toInt() and 0xFF
-    i += 1
-    val marks = ArrayList<DurationExtractor.ChapterMark>(count)
-    for (n in 0 until count) {
+    val count: Long
+    var i: Int
+    if (version == 0) {
+        count = (p[4].toInt() and 0xFF).toLong()
+        i = 5
+    } else {
+        if (p.size < 9) return emptyList()
+        count = u32(p, 5)
+        i = 9
+    }
+    // Not sized by the count: a damaged one can claim four billion. The loop ends where the data does.
+    val marks = ArrayList<DurationExtractor.ChapterMark>()
+    var left = count
+    while (left-- > 0) {
         if (i + 9 > p.size) break
         val start100ns = u64(p, i); i += 8
         val titleLen = p[i].toInt() and 0xFF; i += 1
@@ -86,6 +97,12 @@ internal fun parseChplPayload(p: ByteArray): List<DurationExtractor.ChapterMark>
         marks += DurationExtractor.ChapterMark(startMs = start100ns / 10_000L, title = title)
     }
     return marks.distinctBy { it.startMs }.sortedBy { it.startMs }
+}
+
+private fun u32(b: ByteArray, o: Int): Long {
+    var v = 0L
+    for (k in 0 until 4) v = (v shl 8) or (b[o + k].toLong() and 0xFF)
+    return v
 }
 
 private fun u64(b: ByteArray, o: Int): Long {

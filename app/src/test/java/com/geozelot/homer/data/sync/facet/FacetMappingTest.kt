@@ -687,4 +687,26 @@ class FacetMappingTest {
         )
         assertEquals(500L, c!!.editedAt)
     }
+
+    // ── chapters found here, and the index's old "none" ─────────────────────────────────────
+
+    @Test
+    fun `the index's none does not undo chapters found here and not yet published`() {
+        // A lengths pass found a book's chapters; an import before the pass published them carried
+        // the index's old "none", and that won — so the pass published "none" again.
+        assertEquals(ChapterTier.EMBEDDED, FacetMapping.importedTier(ChapterTier.NONE, ChapterTier.EMBEDDED))
+        assertTrue(FacetMapping.keepsLocalChapters("NONE", ChapterTier.EMBEDDED))
+    }
+
+    @Test
+    fun `the index's answer still wins wherever nothing was found here`() {
+        assertEquals(ChapterTier.NONE, FacetMapping.importedTier(ChapterTier.NONE, ChapterTier.UNDETERMINED))
+        assertEquals(ChapterTier.NONE, FacetMapping.importedTier(ChapterTier.NONE, null))
+        assertEquals(ChapterTier.EMBEDDED, FacetMapping.importedTier(ChapterTier.EMBEDDED, ChapterTier.NONE))
+        assertEquals(ChapterTier.NONE, FacetMapping.importedTier(null, ChapterTier.NONE))
+        assertEquals(ChapterTier.UNDETERMINED, FacetMapping.importedTier(null, null))
+        assertFalse(FacetMapping.keepsLocalChapters("EMBEDDED", ChapterTier.EMBEDDED))
+        assertFalse(FacetMapping.keepsLocalChapters("NONE", ChapterTier.NONE))
+        assertFalse(FacetMapping.keepsLocalChapters(null, ChapterTier.EMBEDDED))
+    }
 }
