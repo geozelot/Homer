@@ -154,12 +154,15 @@ their conventions.
 Things a reviewer may ask about, and the answers:
 
 - **Anti-features: none.** Every dependency is free software from Google's Maven and Maven
-  Central, with no Google Play Services and no tracking. The one service besides the user's own
-  Nextcloud is Open Library, an open service, for cover art — off until it is turned on.
+  Central, with no Google Play Services and no tracking. Besides the user's own Nextcloud, Homer
+  reaches Open Library, an open service, for cover art — off until it is turned on — and GitHub, for
+  the opt-in updater below. The store description says both (it named only Open Library until 2.2.6).
 - **The in-app updater** is opt-in: nothing contacts GitHub until the user taps *Check now* or
   turns on the daily check, which is off by default. Its section is titled *Updates from GitHub*,
   and the privacy statement explains what the check sends (nothing but the request itself). The
-  installer still asks before every install.
+  installer still asks before every install. Since 2.2.6 the section opens by saying that updates
+  from it come straight from GitHub and bypass F-Droid's checks, and that a copy from F-Droid is kept
+  up to date by F-Droid — the inclusion policy asks for that sentence.
 - **`MANAGE_EXTERNAL_STORAGE`** is never requested up front; Homer asks for it only if the user
   chooses to keep downloads in a folder of their own (see README, *Permissions*).
 - **`-fdroid` tags rather than all tags:** betas are tagged too, and not every release is meant for

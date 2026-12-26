@@ -31,6 +31,7 @@ import com.geozelot.homer.ui.components.HomerTextButton
 import com.geozelot.homer.ui.components.SettingsActionPadding
 import com.geozelot.homer.ui.components.SettingsDivider
 import com.geozelot.homer.ui.components.SettingsDropdownRow
+import com.geozelot.homer.ui.components.SettingsExplanation
 import com.geozelot.homer.ui.components.SettingsNavRow
 import com.geozelot.homer.ui.components.SettingsNote
 import com.geozelot.homer.ui.components.SettingsRow
@@ -113,6 +114,10 @@ private fun UpdateSection(viewModel: UpdateViewModel = hiltViewModel()) {
 
     SettingsDivider()
     SettingsSectionHeader(stringResource(R.string.set_update_header))
+    // Said before anything can be pressed. F-Droid's inclusion policy asks that an updater of its
+    // own "clearly explains to users that they're choosing to bypass F-Droid's checks" — and it is
+    // simply true, for a copy from GitHub as much as one from F-Droid.
+    SettingsExplanation(stringResource(R.string.set_update_source_desc))
 
     // The action is a BUTTON, not amber words. "Download and install" replaces this build with
     // another one — the most consequential thing any settings row does — and it was the one action

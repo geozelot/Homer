@@ -24,7 +24,7 @@ Homer plays the audiobooks you keep in your own Nextcloud. Sign in, choose your 
 Your place in each book and the books you have finished are kept in a small file in your own Nextcloud, private to your account, so you can carry on from another phone. Other devices reading the same library can share its index and skip the scan.
 
 <b>Private by design</b>
-Homer signs in with Nextcloud's Login Flow, so it holds an app password you can revoke, never your real one. An app lock with fingerprint and server certificate pinning are there if you want them. The only service besides your Nextcloud that Homer can reach is Open Library, for cover art, and only once you turn that on. Access to all files is optional too: Homer asks for it only if you choose to keep downloads in a folder of your own.
+Homer signs in with Nextcloud's Login Flow, so it holds an app password you can revoke, never your real one. An app lock with fingerprint and server certificate pinning are there if you want them. Besides your Nextcloud, Homer reaches only two services, and only when you ask: Open Library for cover art, once you turn that on, and GitHub to look for updates, when you check or turn on the daily check. Access to all files is optional too: Homer asks for it only if you choose to keep downloads in a folder of your own.
 
 <b>How your library is read</b>
 Homer takes author, series and title from your folder names, in the form Author/Series/Book, Author/Book or just Book. If your library is organised differently, describe its layout with a folder-name pattern in the settings instead of reorganising it.
