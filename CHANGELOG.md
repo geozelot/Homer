@@ -10,6 +10,21 @@ devices on the *Betas too* channel. A beta belongs to the release it leads up to
 behind it: `2.1.0-BETA.90` ranks below `2.1.0`, so once 2.1 shipped, its beta tag was spent and the
 next one had to name the release it was working towards.
 
+## 2.2.6
+
+Chapters in M4B files, and a plainer word on where updates come from — both from Homer's first
+F-Droid review.
+
+- **M4B chapters.** The chapter list FFmpeg and mp4v2 write into an M4B was read in the wrong
+  place, so those books played as one long chapter. They are read correctly now, lists of more than
+  255 chapters included. Books already in your library are read again once, by themselves, on the
+  device that keeps the library, and the others get the chapters from the shared index. *Try missing
+  lengths* under *Upkeep* reads every book without chapters again, and can be tapped whenever there
+  are any. A book you cut into chapters by hand keeps your cuts.
+- **Updates from GitHub** opens by saying that updates from there skip F-Droid's checks, and that a
+  copy from F-Droid is kept up to date by F-Droid. The store description names GitHub alongside Open
+  Library among the services Homer reaches.
+
 ## 2.2.5
 
 A follow-up for a server that turns your network away.

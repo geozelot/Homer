@@ -1,0 +1,3 @@
+Chapters in M4B files made with FFmpeg and similar tools are found now. Homer read their chapter list in the wrong place and played them as one long chapter. Books already in your library are read again by themselves after the update.
+
+The updater now says that updates from GitHub skip F-Droid's checks, and the description names GitHub among the services Homer reaches.

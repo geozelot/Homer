@@ -1,0 +1,3 @@
+Kapitel in M4B-Dateien, die mit FFmpeg und ähnlichen Werkzeugen erstellt wurden, werden jetzt gefunden. Homer las ihre Kapitelliste an der falschen Stelle und spielte sie als ein langes Kapitel. Bücher, die schon in deiner Bibliothek sind, werden nach dem Update von selbst neu gelesen.
+
+Der Updater sagt jetzt, dass Updates von GitHub die Prüfungen von F-Droid umgehen, und die Beschreibung nennt GitHub unter den Diensten, die Homer erreicht.

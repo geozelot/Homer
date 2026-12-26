@@ -197,7 +197,9 @@ Homer works in its own app storage and needs no storage permission. What it asks
 
 ## What's new
 
-**2.2.5** fixes Continue when merging with a library that's already there, and stops sending a
+**2.2.6** finds the chapters in M4B files made with FFmpeg and similar tools — in books already in
+your library too — and says plainly that updates from GitHub skip F-Droid's checks. **2.2.5** fixes
+Continue when merging with a library that's already there, and stops sending a
 sign-in the server has refused — which only got your network slowed down for everyone. **2.2.4**
 keeps your place in step between devices — also when you resume from a headset, the car
 or the lock screen — reports a failing server as one, and lets the Currently listening panel follow
