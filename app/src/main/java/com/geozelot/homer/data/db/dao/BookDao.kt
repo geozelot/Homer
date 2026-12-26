@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Upsert
 import com.geozelot.homer.data.db.entity.BookEntity
+import com.geozelot.homer.data.db.entity.ChapterTier
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -78,6 +79,17 @@ interface BookDao {
     @Query("UPDATE books SET metadataAttempted = 0")
     suspend fun resetMetadataAttempted()
 
+    /**
+     * Asks again about the chapters of every book recorded as having none.
+     *
+     * "None" is settled for good — a settled tier is never read again — so a reader that got a
+     * format wrong left its books chapterless for good too. That happened: until 2.2.6 the `chpl`
+     * reader looked for its count in the wrong place and found no chapters in any M4B FFmpeg wrote.
+     * The deep pass is the way to ask again, and it now asks this as well.
+     */
+    @Query("UPDATE books SET chapterTier = ${ChapterTier.UNDETERMINED} WHERE chapterTier = ${ChapterTier.NONE}")
+    suspend fun rearmChapterless()
+
     /** Re-arms cover enrichment for books that still have no art (e.g. after enabling online
      *  lookup), without disturbing books that already have a cover. */
     @Query("UPDATE books SET coverAttempted = 0 WHERE localCoverPath IS NULL AND coverFilePath IS NULL")
@@ -148,6 +160,12 @@ interface BookDao {
      * which then had nothing to do with it — and the progress line counted it anyway, one book more
      * than there were files to measure. Re-arming those files is the deep pass's job, and a re-armed
      * file is probe-able again, so the book comes back here exactly when there is work for it.
+     *
+     * And a third kind, the same question for chapters: a single-file book whose chapter marks have
+     * not been read. That was left to the book being opened, so a book with a genre and its lengths
+     * in hand was never handed to a pass for its chapters — and the deep pass re-arming them (see
+     * [rearmChapterless]) would have asked nobody. It settles the same way: chapters found or none,
+     * or a tag read that recorded its attempt, and the book leaves the set.
      */
     @Query(
         """
@@ -157,6 +175,10 @@ interface BookDao {
             WHERE af.bookId = b.id AND af.durationMs IS NULL AND af.durationAttempted = 0
         )
         OR (b.genre IS NULL AND b.metadataAttempted = 0)
+        OR (
+            b.chapterTier = ${ChapterTier.UNDETERMINED} AND b.metadataAttempted = 0
+            AND (SELECT COUNT(*) FROM audio_files af WHERE af.bookId = b.id) = 1
+        )
         ORDER BY b.id
         """,
     )
